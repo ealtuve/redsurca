@@ -1,0 +1,147 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper functions
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Default deny all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 1. Usuarios / Operadores con Usuario y Contraseña
+    match /users/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if true;
+      allow create, update: if isValidId(userId) &&
+        incoming().username is string && incoming().username.size() >= 3 && incoming().username.size() <= 64 &&
+        incoming().name is string && incoming().name.size() <= 128 &&
+        incoming().role in ['admin', 'cajero', 'almacen', 'tecnico'];
+      allow delete: if isValidId(userId);
+    }
+
+    // 2. Productos & Stock
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if true;
+      allow create, update: if isValidId(productId) &&
+        incoming().name is string && incoming().name.size() <= 200 &&
+        incoming().sku is string && incoming().sku.size() <= 100 &&
+        incoming().category is string &&
+        incoming().stock is number && incoming().stock >= 0;
+      allow delete: if isValidId(productId);
+    }
+
+    // 3. Unidades ONT (Trazabilidad de Seriales y MAC)
+    match /ontUnits/{unitId} {
+      allow get: if isValidId(unitId);
+      allow list: if true;
+      allow create, update: if isValidId(unitId) &&
+        incoming().productId is string &&
+        incoming().serialNumber is string && incoming().serialNumber.size() <= 64 &&
+        incoming().status in ['disponible', 'instalado_salida', 'danado_devuelto'];
+      allow delete: if isValidId(unitId);
+    }
+
+    // 4. Proveedores
+    match /suppliers/{supplierId} {
+      allow get: if isValidId(supplierId);
+      allow list: if true;
+      allow create, update: if isValidId(supplierId) &&
+        incoming().name is string && incoming().name.size() <= 200;
+      allow delete: if isValidId(supplierId);
+    }
+
+    // 5. Movimientos (Entradas & Salidas)
+    match /movements/{movementId} {
+      allow get: if isValidId(movementId);
+      allow list: if true;
+      allow create: if isValidId(movementId) &&
+        incoming().type in ['ENTRADA', 'SALIDA'] &&
+        incoming().productId is string &&
+        incoming().quantity is number && incoming().quantity > 0;
+      allow update, delete: if isValidId(movementId);
+    }
+
+    // 6. Cuadre de Caja Diario
+    match /dailyCash/{cashId} {
+      allow get: if isValidId(cashId);
+      allow list: if true;
+      allow create, update: if isValidId(cashId) &&
+        incoming().date is string && incoming().date.size() == 10;
+      allow delete: if isValidId(cashId);
+    }
+
+    // 7. Facturas de Ventas y Pagos Fraccionados
+    match /sales/{saleId} {
+      allow get: if isValidId(saleId);
+      allow list: if true;
+      allow create, update: if isValidId(saleId) &&
+        incoming().invoiceNumber is string &&
+        incoming().totalUSD is number && incoming().totalUSD >= 0;
+      allow delete: if isValidId(saleId);
+    }
+
+    // 8. Clientes Registrados
+    match /customers/{customerId} {
+      allow get: if isValidId(customerId);
+      allow list: if true;
+      allow create, update: if isValidId(customerId) &&
+        incoming().idDoc is string && incoming().idDoc.size() >= 3 && incoming().idDoc.size() <= 40 &&
+        incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 160 &&
+        (!('phone' in incoming()) || incoming().phone == null || (incoming().phone is string && incoming().phone.size() <= 40)) &&
+        (!('email' in incoming()) || incoming().email == null || (incoming().email is string && incoming().email.size() <= 120)) &&
+        (!('address' in incoming()) || incoming().address == null || (incoming().address is string && incoming().address.size() <= 250));
+      allow delete: if isValidId(customerId);
+    }
+
+    // 9. Devoluciones y Reemplazos de Mercancía por Defecto / Garantía
+    match /warrantyReturns/{returnId} {
+      allow get: if isValidId(returnId);
+      allow list: if true;
+      allow create, update: if isValidId(returnId) &&
+        incoming().type in ['REEMPLAZO', 'DEVOLUCION'] &&
+        incoming().invoiceId is string && incoming().invoiceId.size() > 0 && incoming().invoiceId.size() <= 128 &&
+        incoming().invoiceNumber is string && incoming().invoiceNumber.size() > 0 && incoming().invoiceNumber.size() <= 64 &&
+        incoming().returnedProductId is string && incoming().returnedProductId.size() > 0 && incoming().returnedProductId.size() <= 128 &&
+        incoming().returnedProductName is string && incoming().returnedProductName.size() > 0 && incoming().returnedProductName.size() <= 200 &&
+        incoming().returnedQuantity is number && incoming().returnedQuantity > 0 &&
+        incoming().defectCategory is string && incoming().defectCategory.size() > 0 && incoming().defectCategory.size() <= 64 &&
+        incoming().damageNote is string && incoming().damageNote.size() >= 3 && incoming().damageNote.size() <= 1000;
+      allow delete: if isValidId(returnId);
+    }
+
+    // 10. Categorías de Productos y Proveedores
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if true;
+      allow create, update: if isValidId(categoryId) &&
+        incoming().id is string && incoming().id.size() > 0 && incoming().id.size() <= 128 &&
+        incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 120 &&
+        (!('description' in incoming()) || incoming().description == null || (incoming().description is string && incoming().description.size() <= 250));
+      allow delete: if isValidId(categoryId);
+    }
+
+    // 11. Categorías de Defectos / Garantías
+    match /defectCategories/{defectId} {
+      allow get: if isValidId(defectId);
+      allow list: if true;
+      allow create, update: if isValidId(defectId) &&
+        incoming().id is string && incoming().id.size() > 0 && incoming().id.size() <= 128 &&
+        incoming().label is string && incoming().label.size() >= 2 && incoming().label.size() <= 120 &&
+        (!('description' in incoming()) || incoming().description == null || (incoming().description is string && incoming().description.size() <= 250));
+      allow delete: if isValidId(defectId);
+    }
+  }
+}

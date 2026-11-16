@@ -1,0 +1,10 @@
+services:
+  loginet-isp:
+    build: .
+    container_name: loginet_isp_intranet
+    restart: always
+    ports:
+      # Puedes cambiar el puerto izquierdo si ya usas el 80 en tu servidor (ej. "8080:80")
+      - "80:80"
+    environment:
+      - NODE_ENV=production

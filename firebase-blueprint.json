@@ -1,0 +1,508 @@
+{
+  "entities": {
+    "User": {
+      "title": "OperatorUser",
+      "description": "Cuenta de operador del sistema ISP con credenciales y rol",
+      "type": "object",
+      "properties": {
+        "username": {
+          "type": "string",
+          "description": "Nombre de usuario del operador"
+        },
+        "name": {
+          "type": "string",
+          "description": "Nombre completo del operador"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "cajero", "almacen", "tecnico"],
+          "description": "Rol y permisos asignados"
+        },
+        "passwordHash": {
+          "type": "string",
+          "description": "Hash o clave de acceso del operador"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Fecha ISO de creación de la cuenta"
+        }
+      },
+      "required": ["username", "name", "role"]
+    },
+    "Product": {
+      "title": "InventoryProduct",
+      "description": "Producto de telecomunicaciones y fibra óptica",
+      "type": "object",
+      "properties": {
+        "sku": {
+          "type": "string",
+          "description": "Código SKU del producto"
+        },
+        "name": {
+          "type": "string",
+          "description": "Nombre del producto"
+        },
+        "category": {
+          "type": "string",
+          "description": "Categoría tecnológica"
+        },
+        "brand": {
+          "type": "string",
+          "description": "Marca"
+        },
+        "model": {
+          "type": "string",
+          "description": "Modelo"
+        },
+        "unit": {
+          "type": "string",
+          "description": "Unidad de medida"
+        },
+        "isONT": {
+          "type": "boolean",
+          "description": "Indica si se controla unitariamente por serial/MAC"
+        },
+        "stock": {
+          "type": "number",
+          "description": "Cantidad disponible en almacén"
+        },
+        "minStock": {
+          "type": "number",
+          "description": "Nivel de stock mínimo"
+        },
+        "costUnitUSD": {
+          "type": "number",
+          "description": "Costo unitario en USD"
+        },
+        "shelfLocation": {
+          "type": "string",
+          "description": "Ubicación en estantería"
+        },
+        "description": {
+          "type": "string",
+          "description": "Detalles del producto"
+        }
+      },
+      "required": ["sku", "name", "category", "stock"]
+    },
+    "ONTUnit": {
+      "title": "ONTUnit",
+      "description": "Unidad física ONT identificada por Serial y MAC address",
+      "type": "object",
+      "properties": {
+        "productId": {
+          "type": "string",
+          "description": "ID del producto asociado"
+        },
+        "productName": {
+          "type": "string",
+          "description": "Nombre del modelo"
+        },
+        "serialNumber": {
+          "type": "string",
+          "description": "Número de serie único de la ONT"
+        },
+        "macAddress": {
+          "type": "string",
+          "description": "Dirección MAC única de la ONT"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["disponible", "instalado_salida", "danado_devuelto"],
+          "description": "Estado de la unidad"
+        },
+        "entryDate": {
+          "type": "string",
+          "description": "Fecha de ingreso"
+        },
+        "entryDocument": {
+          "type": "string",
+          "description": "Factura o guía de ingreso"
+        },
+        "supplierName": {
+          "type": "string",
+          "description": "Proveedor"
+        },
+        "exitDate": {
+          "type": "string",
+          "description": "Fecha de salida para instalación"
+        },
+        "exitDocument": {
+          "type": "string",
+          "description": "Comprobante de despacho"
+        },
+        "recipient": {
+          "type": "string",
+          "description": "Técnico o cuadrilla receptora"
+        }
+      },
+      "required": ["productId", "serialNumber", "status"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Proveedor de materiales y equipos de telecomunicaciones",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Razón social del proveedor"
+        },
+        "taxId": {
+          "type": "string",
+          "description": "Identificación fiscal / RIF / RUT"
+        },
+        "contactPerson": {
+          "type": "string",
+          "description": "Persona de contacto"
+        },
+        "phone": {
+          "type": "string",
+          "description": "Teléfono de contacto"
+        },
+        "email": {
+          "type": "string",
+          "description": "Correo electrónico"
+        },
+        "address": {
+          "type": "string",
+          "description": "Dirección"
+        }
+      },
+      "required": ["name"]
+    },
+    "Movement": {
+      "title": "InventoryMovement",
+      "description": "Registro de entrada o salida de mercancía en almacén",
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["ENTRADA", "SALIDA"],
+          "description": "Tipo de movimiento"
+        },
+        "date": {
+          "type": "string",
+          "description": "Fecha y hora del movimiento"
+        },
+        "productId": {
+          "type": "string",
+          "description": "ID del producto"
+        },
+        "productName": {
+          "type": "string",
+          "description": "Nombre del producto"
+        },
+        "quantity": {
+          "type": "number",
+          "description": "Cantidad de unidades"
+        },
+        "invoiceOrDoc": {
+          "type": "string",
+          "description": "Documento de respaldo"
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "Operador que registró la operación"
+        }
+      },
+      "required": ["type", "date", "productId", "quantity"]
+    },
+    "DailyCash": {
+      "title": "DailyCashRecord",
+      "description": "Arqueo y cuadre de caja diario en dólares y bolívares",
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string",
+          "description": "Fecha del cuadre YYYY-MM-DD"
+        },
+        "exchangeRate": {
+          "type": "number",
+          "description": "Tasa oficial BCV"
+        },
+        "usdCash": {
+          "type": "number",
+          "description": "Dólares en efectivo"
+        },
+        "usdZelle": {
+          "type": "number",
+          "description": "Dólares por Zelle"
+        },
+        "bsCash": {
+          "type": "number",
+          "description": "Bolívares en efectivo"
+        },
+        "bsTransfer": {
+          "type": "number",
+          "description": "Bolívares transferencia / pago móvil"
+        },
+        "bsPos": {
+          "type": "number",
+          "description": "Bolívares punto de venta"
+        },
+        "totalClientsPaid": {
+          "type": "number",
+          "description": "Total de clientes calculados pagados"
+        },
+        "notes": {
+          "type": "string",
+          "description": "Observaciones del arqueo"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Marca de tiempo de actualización"
+        }
+      },
+      "required": ["date"]
+    },
+    "SaleInvoice": {
+      "title": "SaleInvoice",
+      "description": "Factura de venta de mercancía con desglose de pago fraccionado",
+      "type": "object",
+      "properties": {
+        "invoiceNumber": {
+          "type": "string",
+          "description": "Número correlativo de factura (ej. FAC-2026-0001)"
+        },
+        "date": {
+          "type": "string",
+          "description": "Fecha y hora de la factura ISO"
+        },
+        "totalUSD": {
+          "type": "number",
+          "description": "Total facturado en USD"
+        },
+        "bcvRate": {
+          "type": "number",
+          "description": "Tasa BCV aplicada"
+        },
+        "totalBs": {
+          "type": "number",
+          "description": "Total facturado en Bolívares"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PAGADA", "ANULADA"],
+          "description": "Estado de la factura"
+        },
+        "sellerName": {
+          "type": "string",
+          "description": "Nombre del cajero o vendedor"
+        }
+      },
+      "required": ["invoiceNumber", "totalUSD", "date"]
+    },
+    "Customer": {
+      "title": "CustomerRecord",
+      "description": "Cliente registrado para facturación en punto de venta",
+      "type": "object",
+      "properties": {
+        "idDoc": {
+          "type": "string",
+          "description": "Cédula de Identidad o RIF del cliente",
+          "maxLength": 40
+        },
+        "name": {
+          "type": "string",
+          "description": "Nombre completo o razón social del cliente",
+          "maxLength": 160
+        },
+        "phone": {
+          "type": "string",
+          "description": "Teléfono de contacto del cliente",
+          "maxLength": 40
+        },
+        "email": {
+          "type": "string",
+          "description": "Correo electrónico del cliente",
+          "maxLength": 120
+        },
+        "address": {
+          "type": "string",
+          "description": "Dirección física del cliente",
+          "maxLength": 250
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Fecha ISO de registro del cliente"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Fecha ISO de última actualización"
+        }
+      },
+      "required": ["idDoc", "name"]
+    },
+    "WarrantyReturn": {
+      "title": "WarrantyReturn",
+      "description": "Registro de devolución o reemplazo de mercancía facturada por defecto o daño",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Código correlativo del reemplazo o devolución"
+        },
+        "date": {
+          "type": "string",
+          "description": "Fecha ISO de la operación"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["REEMPLAZO", "DEVOLUCION"],
+          "description": "Tipo de gestión: reemplazo por garantía o devolución"
+        },
+        "invoiceId": {
+          "type": "string",
+          "description": "ID de la factura original"
+        },
+        "invoiceNumber": {
+          "type": "string",
+          "description": "Número de factura del cliente"
+        },
+        "returnedProductId": {
+          "type": "string",
+          "description": "ID del producto devuelto"
+        },
+        "returnedProductName": {
+          "type": "string",
+          "description": "Nombre del producto devuelto"
+        },
+        "returnedQuantity": {
+          "type": "number",
+          "description": "Cantidad devuelta"
+        },
+        "defectCategory": {
+          "type": "string",
+          "description": "Categoría del defecto detectado"
+        },
+        "damageNote": {
+          "type": "string",
+          "description": "Nota técnica explicando por qué se dañó"
+        }
+      },
+      "required": ["type", "invoiceId", "invoiceNumber", "returnedProductId", "returnedProductName", "returnedQuantity", "defectCategory", "damageNote"]
+    },
+    "Category": {
+      "title": "CategoryInfo",
+      "description": "Categoría de producto o rubro de proveedor en almacén",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Identificador único de la categoría",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "description": "Nombre visible de la categoría",
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "description": "Descripción breve de la categoría",
+          "maxLength": 250
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Fecha ISO de creación"
+        }
+      },
+      "required": ["id", "name"]
+    },
+    "DefectCategory": {
+      "title": "DefectCategoryInfo",
+      "description": "Categoría de defecto o falla para devoluciones y reemplazos",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Identificador único del defecto",
+          "maxLength": 128
+        },
+        "label": {
+          "type": "string",
+          "description": "Nombre del tipo de defecto o falla",
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "description": "Descripción técnica breve",
+          "maxLength": 250
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Fecha ISO de creación"
+        }
+      },
+      "required": ["id", "label"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/User"
+      },
+      "description": "Colección de operadores del sistema con usuario y contraseña"
+    },
+    "/products/{productId}": {
+      "schema": {
+        "$ref": "#/entities/Product"
+      },
+      "description": "Catálogo de mercancía y stock de almacén"
+    },
+    "/ontUnits/{unitId}": {
+      "schema": {
+        "$ref": "#/entities/ONTUnit"
+      },
+      "description": "Unidades de ONT controladas por serial y dirección MAC"
+    },
+    "/suppliers/{supplierId}": {
+      "schema": {
+        "$ref": "#/entities/Supplier"
+      },
+      "description": "Proveedores registrados"
+    },
+    "/movements/{movementId}": {
+      "schema": {
+        "$ref": "#/entities/Movement"
+      },
+      "description": "Historial de entradas y salidas de almacén"
+    },
+    "/dailyCash/{cashId}": {
+      "schema": {
+        "$ref": "#/entities/DailyCash"
+      },
+      "description": "Cuadres diarios de caja guardados"
+    },
+    "/sales/{saleId}": {
+      "schema": {
+        "$ref": "#/entities/SaleInvoice"
+      },
+      "description": "Facturas de venta de mercancía con pago fraccionado multimoneda"
+    },
+    "/customers/{customerId}": {
+      "schema": {
+        "$ref": "#/entities/Customer"
+      },
+      "description": "Directorio de clientes registrados para facturación"
+    },
+    "/warrantyReturns/{returnId}": {
+      "schema": {
+        "$ref": "#/entities/WarrantyReturn"
+      },
+      "description": "Historial de devoluciones y reemplazos de mercancía por defecto o garantía"
+    },
+    "/categories/{categoryId}": {
+      "schema": {
+        "$ref": "#/entities/Category"
+      },
+      "description": "Categorías personalizadas y predeterminadas de productos y proveedores"
+    },
+    "/defectCategories/{defectId}": {
+      "schema": {
+        "$ref": "#/entities/DefectCategory"
+      },
+      "description": "Categorías de defectos/fallas para devoluciones y reemplazos"
+    }
+  }
+}
