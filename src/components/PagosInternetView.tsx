@@ -183,6 +183,7 @@ export const PagosInternetView: React.FC = () => {
     settleInternetCreditPayment,
     deleteInternetPayment,
     deleteInternetPaymentsBatch,
+    clearAllInternetPaymentsAndCustomers,
     evaluateCustomerServiceStatus,
     runMidnightCutoffCheck,
     exchangeRate,
@@ -254,6 +255,7 @@ export const PagosInternetView: React.FC = () => {
     paymentIds: string[];
     resetLegacyPaidCustomers?: boolean;
     customerIdsToReset?: string[];
+    wipeAllInternetAndCustomers?: boolean;
   } | null>(null);
 
   // 6 fractional payment methods inputs
@@ -4786,7 +4788,7 @@ export const PagosInternetView: React.FC = () => {
                 </p>
               </div>
 
-              {totalAllAndLegacy > 0 && (
+              {(totalAllAndLegacy > 0 || customers.length > 0) && (
                 <div className="flex flex-wrap items-center gap-1.5">
                   {paymentCategories.paid.length > 0 && (
                     <button
@@ -4843,22 +4845,43 @@ export const PagosInternetView: React.FC = () => {
                     </button>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setBulkDeleteTarget({
-                        title: `Eliminar TODOS los pagos (${paymentCategories.all.length})`,
-                        description:
-                          'Se eliminarán TODOS los clientes pagados, adelantados y pendientes/abonos del módulo de Pagos de Internet y se reiniciará el estado de pago de los clientes afectados.',
-                        paymentIds: paymentCategories.all.map((p) => p.id),
-                        resetLegacyPaidCustomers: true,
-                      })
-                    }
-                    className="px-3 py-1 font-bold bg-[#dc2626] hover:bg-[#b91c1c] text-white border border-[#991b1b] flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Eliminar Todos</span>
-                  </button>
+                  {totalAllAndLegacy > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setBulkDeleteTarget({
+                          title: `Eliminar TODOS los pagos (${paymentCategories.all.length})`,
+                          description:
+                            'Se eliminarán TODOS los clientes pagados, adelantados y pendientes/abonos del módulo de Pagos de Internet y se reiniciará el estado de pago de los clientes afectados.',
+                          paymentIds: paymentCategories.all.map((p) => p.id),
+                          resetLegacyPaidCustomers: true,
+                        })
+                      }
+                      className="px-3 py-1 font-bold bg-[#dc2626] hover:bg-[#b91c1c] text-white border border-[#991b1b] flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Eliminar Todos los Pagos</span>
+                    </button>
+                  )}
+
+                  {customers.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setBulkDeleteTarget({
+                          title: `Vaciar Pagos (${paymentCategories.all.length}) y Clientes de Internet (${customers.length})`,
+                          description:
+                            'Se eliminarán permanentemente de la base de datos TODOS los pagos de internet (pagados, adelantados y pendientes) y TODOS los clientes de internet registrados para empezar desde cero. No afecta inventario, productos ni ventas.',
+                          paymentIds: [],
+                          wipeAllInternetAndCustomers: true,
+                        })
+                      }
+                      className="px-3 py-1 font-bold bg-[#7f1d1d] hover:bg-[#991b1b] text-white border border-[#450a0a] flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Vaciar Pagos y Clientes ({customers.length})</span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -6475,22 +6498,36 @@ export const PagosInternetView: React.FC = () => {
                   setFeedbackError(null);
                   try {
                     const target = bulkDeleteTarget;
-                    const res = await deleteInternetPaymentsBatch(target.paymentIds, {
-                      resetLegacyPaidCustomers: target.resetLegacyPaidCustomers,
-                      customerIdsToReset: target.customerIdsToReset,
-                    });
-                    if (settlingCredit && target.paymentIds.includes(settlingCredit.id)) {
+                    if (target.wipeAllInternetAndCustomers) {
+                      const res = await clearAllInternetPaymentsAndCustomers();
                       setSettlingCredit(null);
+                      setSelectedCustomerId('');
+                      setSelectedContractNumber('');
+                      setInspectedCustomerId('');
+                      setBlockedActiveNotice(null);
+                      setSelectedPaymentIds([]);
+                      setBulkDeleteTarget(null);
+                      setFeedbackSuccess(
+                        `Limpieza completada: se eliminaron ${res.deletedPayments} pago(s) de internet y ${res.deletedCustomers} cliente(s). Ya puede empezar a cargar datos nuevos desde cero.`
+                      );
+                    } else {
+                      const res = await deleteInternetPaymentsBatch(target.paymentIds, {
+                        resetLegacyPaidCustomers: target.resetLegacyPaidCustomers,
+                        customerIdsToReset: target.customerIdsToReset,
+                      });
+                      if (settlingCredit && target.paymentIds.includes(settlingCredit.id)) {
+                        setSettlingCredit(null);
+                      }
+                      setSelectedPaymentIds((prev) =>
+                        prev.filter((id) => !target.paymentIds.includes(id))
+                      );
+                      setBulkDeleteTarget(null);
+                      setFeedbackSuccess(
+                        res.deletedCount > 0
+                          ? `Se eliminaron ${res.deletedCount} registro(s) de pago y se actualizó el estado de ${res.updatedCustomersCount} cliente(s).`
+                          : `Se reinició el estado de pago de ${res.updatedCustomersCount} cliente(s).`
+                      );
                     }
-                    setSelectedPaymentIds((prev) =>
-                      prev.filter((id) => !target.paymentIds.includes(id))
-                    );
-                    setBulkDeleteTarget(null);
-                    setFeedbackSuccess(
-                      res.deletedCount > 0
-                        ? `Se eliminaron ${res.deletedCount} registro(s) de pago y se actualizó el estado de ${res.updatedCustomersCount} cliente(s).`
-                        : `Se reinició el estado de pago de ${res.updatedCustomersCount} cliente(s).`
-                    );
                   } catch (err: any) {
                     setFeedbackError(
                       `Error al eliminar los registros: ${err?.message || String(err)}`

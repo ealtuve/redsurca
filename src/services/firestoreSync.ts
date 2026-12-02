@@ -1386,5 +1386,106 @@ export async function ensureClearAx3000MovementsOnce(): Promise<boolean> {
   }
 }
 
+async function deleteCollectionDocsInBatches(collectionName: string): Promise<number> {
+  try {
+    const snapshot = await getDocs(collection(db, collectionName));
+    const docIds = snapshot.docs.map((d) => d.id);
+    if (docIds.length === 0) return 0;
+
+    const CHUNK_SIZE = 450;
+    for (let i = 0; i < docIds.length; i += CHUNK_SIZE) {
+      const chunk = docIds.slice(i, i + CHUNK_SIZE);
+      try {
+        const batch = writeBatch(db);
+        for (const id of chunk) {
+          batch.delete(doc(db, collectionName, id));
+        }
+        await batch.commit();
+      } catch {
+        for (const id of chunk) {
+          try {
+            await deleteDoc(doc(db, collectionName, id));
+          } catch (docErr) {
+            handleFirestoreError(docErr, OperationType.DELETE, `${collectionName}/${id}`);
+          }
+        }
+      }
+    }
+    return docIds.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, collectionName);
+    throw error;
+  }
+}
+
+/**
+ * Elimina todos los pagos de internet (pagados, adelantados y pendientes/abonos)
+ * y todos los clientes registrados en Firestore para comenzar desde cero.
+ */
+export async function clearAllInternetPaymentsAndCustomersFromCloud(): Promise<{
+  deletedPayments: number;
+  deletedCustomers: number;
+}> {
+  const [deletedPayments, deletedCustomers] = await Promise.all([
+    deleteCollectionDocsInBatches('internetPayments'),
+    deleteCollectionDocsInBatches('customers'),
+  ]);
+  return { deletedPayments, deletedCustomers };
+}
+
+const CLEAN_INTERNET_TEST_DATA_DOC_ID = 'clean_internet_clients_payments_20261202_v1';
+let cleanInternetTestDataInFlight: Promise<{
+  wiped: boolean;
+  deletedPayments: number;
+  deletedCustomers: number;
+}> | null = null;
+
+/**
+ * Limpieza única en Firestore de los pagos de internet (pagados, adelantados y pendientes)
+ * y clientes de prueba para permitir comenzar a cargar datos reales desde cero.
+ */
+export async function ensureClearInternetPaymentsAndCustomersOnce(): Promise<{
+  wiped: boolean;
+  deletedPayments: number;
+  deletedCustomers: number;
+}> {
+  if (cleanInternetTestDataInFlight) {
+    return cleanInternetTestDataInFlight;
+  }
+
+  cleanInternetTestDataInFlight = (async () => {
+    try {
+      const markerRef = doc(db, 'systemMeta', CLEAN_INTERNET_TEST_DATA_DOC_ID);
+      const markerSnap = await getDocFromServer(markerRef);
+      if (markerSnap.exists()) {
+        return { wiped: false, deletedPayments: 0, deletedCustomers: 0 };
+      }
+
+      const { deletedPayments, deletedCustomers } =
+        await clearAllInternetPaymentsAndCustomersFromCloud();
+
+      await setDoc(markerRef, {
+        cleanStartVersion: CLEAN_INTERNET_TEST_DATA_DOC_ID,
+        wipedAt: new Date().toISOString(),
+      });
+
+      return { wiped: true, deletedPayments, deletedCustomers };
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.WRITE,
+        `systemMeta/${CLEAN_INTERNET_TEST_DATA_DOC_ID}`
+      );
+      return { wiped: false, deletedPayments: 0, deletedCustomers: 0 };
+    }
+  })();
+
+  try {
+    return await cleanInternetTestDataInFlight;
+  } finally {
+    cleanInternetTestDataInFlight = null;
+  }
+}
+
 
 

@@ -11,6 +11,7 @@ import { testFirestoreConnection } from '../firebase';
 import { fetchOfficialBCVRate } from '../services/bcvService';
 import {
   clearAllCollectionsFromCloud,
+  clearAllInternetPaymentsAndCustomersFromCloud,
   deleteAllONTUnitsAndResetStockInCloud,
   deleteCustomerFromCloud,
   deleteInstallationOrderFromCloud,
@@ -28,6 +29,7 @@ import {
   ensureCleanStartResetOnce,
   ensureClearAx3000MovementsOnce,
   ensureClearAx3000SerialsOnce,
+  ensureClearInternetPaymentsAndCustomersOnce,
   fetchCategoriesFromCloud,
   fetchDailyCashFromCloud,
   fetchDefectCategoriesFromCloud,
@@ -241,6 +243,10 @@ interface InventoryContextType {
     paymentIds: string[],
     options?: { resetLegacyPaidCustomers?: boolean; customerIdsToReset?: string[] }
   ) => Promise<{ deletedCount: number; updatedCustomersCount: number }>;
+  clearAllInternetPaymentsAndCustomers: () => Promise<{
+    deletedPayments: number;
+    deletedCustomers: number;
+  }>;
   evaluateCustomerServiceStatus: (cust: CustomerRecord, refDate?: Date) => InternetServiceStatus;
   runMidnightCutoffCheck: () => Promise<{ cutCount: number; activeCount: number }>;
 
@@ -643,6 +649,8 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   customersRef.current = customers;
   const internetPaymentsRef = useRef<InternetPayment[]>(internetPayments);
   internetPaymentsRef.current = internetPayments;
+  const hasHydratedCloudRef = useRef<boolean>(false);
+  const isWipingInternetDataRef = useRef<boolean>(false);
 
   const [installationOrders, setInstallationOrders] = useState<InstallationOrder[]>(() => {
     try {
@@ -813,6 +821,25 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             )
           );
         }
+
+        isWipingInternetDataRef.current = true;
+        try {
+          const internetCleanRes = await ensureClearInternetPaymentsAndCustomersOnce();
+          if (internetCleanRes.wiped) {
+            customersRef.current = [];
+            internetPaymentsRef.current = [];
+            setCustomers([]);
+            setInternetPayments([]);
+            try {
+              localStorage.removeItem(STORAGE_KEYS.CUSTOMERS);
+              localStorage.removeItem(STORAGE_KEYS.INTERNET_PAYMENTS);
+            } catch {
+              // ignore
+            }
+          }
+        } finally {
+          isWipingInternetDataRef.current = false;
+        }
       }
 
       const [
@@ -920,6 +947,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
       setLastSyncTime(new Date().toLocaleTimeString('es-ES'));
       setIsCloudSynced(connected);
+      hasHydratedCloudRef.current = true;
     } catch (err) {
       console.warn('Error refreshing from cloud:', err);
       setIsCloudSynced(false);
@@ -2009,6 +2037,9 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   };
 
   const runMidnightCutoffCheck = async (): Promise<{ cutCount: number; activeCount: number }> => {
+    if (!hasHydratedCloudRef.current || isWipingInternetDataRef.current) {
+      return { cutCount: 0, activeCount: 0 };
+    }
     const now = new Date();
     const latestCustomers = customersRef.current;
     const latestPayments = internetPaymentsRef.current;
@@ -2432,6 +2463,36 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       deletedCount: uniqueIds.length,
       updatedCustomersCount: toPersist.length,
     };
+  };
+
+  const clearAllInternetPaymentsAndCustomers = async (): Promise<{
+    deletedPayments: number;
+    deletedCustomers: number;
+  }> => {
+    isWipingInternetDataRef.current = true;
+    try {
+      const localPayCount = internetPaymentsRef.current.length;
+      const localCustCount = customersRef.current.length;
+
+      internetPaymentsRef.current = [];
+      customersRef.current = [];
+      setInternetPayments([]);
+      setCustomers([]);
+      try {
+        localStorage.removeItem(STORAGE_KEYS.INTERNET_PAYMENTS);
+        localStorage.removeItem(STORAGE_KEYS.CUSTOMERS);
+      } catch {
+        // ignore
+      }
+
+      const cloudRes = await clearAllInternetPaymentsAndCustomersFromCloud();
+      return {
+        deletedPayments: Math.max(localPayCount, cloudRes.deletedPayments),
+        deletedCustomers: Math.max(localCustCount, cloudRes.deletedCustomers),
+      };
+    } finally {
+      isWipingInternetDataRef.current = false;
+    }
   };
 
   // Installation Orders CRUD (Strictly requires a valid paid SaleInvoice)
@@ -3251,6 +3312,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         settleInternetCreditPayment,
         deleteInternetPayment,
         deleteInternetPaymentsBatch,
+        clearAllInternetPaymentsAndCustomers,
         evaluateCustomerServiceStatus,
         runMidnightCutoffCheck,
         installationOrders,
