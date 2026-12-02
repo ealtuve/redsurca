@@ -2,7 +2,9 @@ import React from 'react';
 import {
   BarChart3,
   Boxes,
+  CreditCard,
   DollarSign,
+  LayoutDashboard,
   LogOut,
   Minus,
   PackagePlus,
@@ -11,9 +13,9 @@ import {
   ShoppingCart,
   Square,
   Store,
-  Truck,
   Users,
   Wifi,
+  Wrench,
   X,
 } from 'lucide-react';
 import { useInventory } from '../context/InventoryContext';
@@ -23,6 +25,7 @@ export const Header: React.FC = () => {
   const {
     activeTab,
     setActiveTab,
+    setUiMode,
     currentUser,
     logout,
     isSyncing,
@@ -36,8 +39,12 @@ export const Header: React.FC = () => {
   const role = currentUser?.role || 'admin';
   const roleConfig = USER_ROLES[role];
 
-  const canAccessCaja = role === 'admin' || role === 'cajero';
+  const usernameLower = (currentUser?.username || '').toLowerCase();
+  const canAccessCaja = role === 'admin' || role === 'cajero' || usernameLower === 'caja' || usernameLower === 'caka';
   const canAccessVentas = role === 'admin' || role === 'cajero' || role === 'almacen';
+  const canAccessPagosInternet =
+    role === 'admin' || role === 'cajero' || role === 'almacen' || usernameLower === 'caja' || usernameLower === 'caka';
+  const canAccessInstalaciones = role === 'admin' || role === 'cajero' || role === 'almacen' || role === 'tecnico';
   const canAccessAlmacen = role === 'admin' || role === 'almacen' || role === 'tecnico';
   const canAccessCompras = canAccessAlmacen && role !== 'tecnico';
   const canAccessReportes = role === 'admin' || role === 'cajero' || role === 'almacen';
@@ -54,7 +61,7 @@ export const Header: React.FC = () => {
             <DollarSign className="w-3.5 h-3.5 text-amber-300 stroke-[2.5]" />
           </div>
           <span className="font-bold tracking-tight text-white truncate text-[12px]">
-            Sistema de Gestión Comercial &amp; TPV Profesional - [REDSURCA S.A.]
+            Sistema de Gestión Comercial &amp; TPV Profesional - [RED SURAMERICA, C.A. · REDSURCA]
           </span>
           {currentUser && (
             <span className="hidden md:inline-block text-[10px] text-sky-200 font-normal border-l border-sky-300/30 pl-2">
@@ -136,6 +143,28 @@ export const Header: React.FC = () => {
               Ventas
             </button>
           )}
+          {canAccessPagosInternet && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('pagos_internet')}
+              className={`hover:text-[#0d427c] hover:underline cursor-pointer whitespace-nowrap ${
+                activeTab === 'pagos_internet' ? 'font-bold text-[#0d427c]' : ''
+              }`}
+            >
+              Pagos Internet
+            </button>
+          )}
+          {canAccessInstalaciones && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('instalaciones')}
+              className={`hover:text-[#0d427c] hover:underline cursor-pointer whitespace-nowrap ${
+                activeTab === 'instalaciones' ? 'font-bold text-[#0d427c]' : ''
+              }`}
+            >
+              Instalaciones
+            </button>
+          )}
           {canAccessAlmacen && (
             <button
               type="button"
@@ -145,17 +174,6 @@ export const Header: React.FC = () => {
               }`}
             >
               Almacén
-            </button>
-          )}
-          {canAccessCompras && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('proveedores')}
-              className={`hover:text-[#0d427c] hover:underline cursor-pointer whitespace-nowrap ${
-                activeTab === 'proveedores' ? 'font-bold text-[#0d427c]' : ''
-              }`}
-            >
-              Proveedores
             </button>
           )}
           {canAccessCaja && (
@@ -197,7 +215,7 @@ export const Header: React.FC = () => {
         <div className="flex items-center gap-3 text-[11px] shrink-0">
           <div className="hidden sm:flex items-center gap-1 text-slate-700">
             <Store className="w-3.5 h-3.5 text-[#155aa1]" />
-            <span className="font-semibold">Redsurca S.A.</span>
+            <span className="font-semibold">Red Suramerica, C.A. (REDSURCA)</span>
           </div>
 
           <span className="text-[#c5c2b4] hidden sm:inline">|</span>
@@ -231,6 +249,16 @@ export const Header: React.FC = () => {
           >
             <Wifi className={`w-3.5 h-3.5 ${isSyncing ? 'animate-pulse text-[#155aa1]' : 'text-[#16a34a]'}`} />
             <span>{isSyncing ? 'Sincronizando...' : 'En Línea'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setUiMode('modern')}
+            title="Activar Pantalla Moderna Oscura"
+            className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#2b2e3b] hover:bg-[#1c1f2b] text-white border border-[#181920] rounded-[3px] font-semibold cursor-pointer transition-colors whitespace-nowrap"
+          >
+            <LayoutDashboard className="w-3 h-3 text-[#a9b0f7]" />
+            <span>Vista Moderna</span>
           </button>
 
           <button
@@ -280,6 +308,38 @@ export const Header: React.FC = () => {
             </button>
           )}
 
+          {canAccessPagosInternet && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('pagos_internet')}
+              className={`px-2.5 py-1.5 rounded-[2px] text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                activeTab === 'pagos_internet' ? 'tpv-btn-active font-bold' : 'tpv-btn-bevel'
+              }`}
+            >
+              <CreditCard className="w-3.5 h-3.5 text-[#155aa1]" />
+              <span>Pagos Internet</span>
+              <span className="px-1 py-0.2 text-[9px] font-mono bg-[#f4f3ee] border border-[#bdb9ab] rounded-[2px] text-slate-600">
+                F10
+              </span>
+            </button>
+          )}
+
+          {canAccessInstalaciones && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('instalaciones')}
+              className={`px-2.5 py-1.5 rounded-[2px] text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                activeTab === 'instalaciones' ? 'tpv-btn-active font-bold' : 'tpv-btn-bevel'
+              }`}
+            >
+              <Wrench className="w-3.5 h-3.5 text-[#155aa1]" />
+              <span>Instalaciones</span>
+              <span className="px-1 py-0.2 text-[9px] font-mono bg-[#f4f3ee] border border-[#bdb9ab] rounded-[2px] text-slate-600">
+                F11
+              </span>
+            </button>
+          )}
+
           {canAccessAlmacen && (
             <button
               type="button"
@@ -308,22 +368,6 @@ export const Header: React.FC = () => {
               <span>Cuadre de Caja</span>
               <span className="px-1 py-0.2 text-[9px] font-mono bg-[#f4f3ee] border border-[#bdb9ab] rounded-[2px] text-slate-600">
                 F5
-              </span>
-            </button>
-          )}
-
-          {canAccessCompras && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('proveedores')}
-              className={`px-2.5 py-1.5 rounded-[2px] text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                activeTab === 'proveedores' ? 'tpv-btn-active font-bold' : 'tpv-btn-bevel'
-              }`}
-            >
-              <Truck className="w-3.5 h-3.5 text-[#155aa1]" />
-              <span>Proveedores</span>
-              <span className="px-1 py-0.2 text-[9px] font-mono bg-[#f4f3ee] border border-[#bdb9ab] rounded-[2px] text-slate-600">
-                F6
               </span>
             </button>
           )}

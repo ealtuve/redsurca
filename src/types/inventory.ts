@@ -183,8 +183,8 @@ export interface DailyCashRecord {
   bsTransfer: number; // Bolívares Transferencia / Pago Móvil
   bsPos: number;      // Bolívares Punto de Venta
 
-  // Desglose por concepto
-  conceptTotals: Record<PaymentConcept, { usd: number; bs: number }>;
+  // Desglose por concepto / producto (cantidades emitidas y montos)
+  conceptTotals: Record<PaymentConcept, { usd: number; bs: number; qty?: number }>;
 
   entries: QuickCashEntry[];
   notes?: string;
@@ -221,12 +221,13 @@ export const USER_ROLES: Record<UserRole, { label: string; description: string; 
   },
   tecnico: {
     label: 'Técnico Instalador',
-    description: 'Consulta de ONTs disponibles para instalación en campo',
+    description: 'Módulo móvil exclusivo de Instalaciones en Campo (IP, potencia dBi, temperatura y estado)',
     badgeClass: 'bg-amber-950/80 text-amber-300 border-amber-800/80',
   },
 };
 
 export type ThemeMode = 'dark' | 'soft' | 'light';
+export type UiMode = 'modern' | 'classic';
 
 export const THEME_OPTIONS: Array<{ id: ThemeMode; label: string; icon: string; description: string }> = [
   {
@@ -285,12 +286,99 @@ export interface SaleItem {
   }>;
 }
 
+export interface CustomerContract {
+  id: string;
+  contractNumber: string;
+  ip: string;
+  mac: string;
+  address: string;
+}
+
+export type InternetServiceStatus = 'ACTIVO' | 'CORTADO' | 'PENDIENTE';
+
+export interface InternetPlan {
+  id: string;
+  name: string;
+  speedMbps?: string;
+  priceUSD: number; // Base sin IVA (por defecto 21.55)
+  taxRate: number; // 0.16 (16% IVA)
+  description?: string;
+  isDefault?: boolean;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface InternetSplitPayment {
+  usdCash: number;
+  usdZelle: number;
+  zelleReference?: string;
+  usdUsdt: number;
+  usdtReference?: string;
+  bsCash: number;
+  bsTransfer: number;
+  transferReference?: string;
+  bsPos: number;
+  posReference?: string;
+  totalPaidUSD: number;
+  totalPaidBs: number;
+}
+
+export type InternetPaymentStatus = 'PAGADO' | 'ABONO_CREDITO';
+
+export interface InternetPayment {
+  id: string;
+  receiptNumber: string;
+  date: string; // ISO
+  billingMonth: string; // YYYY-MM
+  customerId: string;
+  customerIdDoc: string;
+  customerName: string;
+  customerPhone: string;
+  contractNumber: string;
+  planId?: string;
+  planName: string;
+  baseAmountUSD: number; // Por defecto 21.55
+  taxRate: number; // 0.16
+  taxUSD: number; // 3.45 -> total 25.00
+  totalDueUSD: number; // Monto total del plan con IVA
+  bcvRate: number;
+  totalDueBs: number;
+  splitPayment: InternetSplitPayment;
+  paidUSD: number;
+  paidBs: number;
+  remainingUSD: number;
+  remainingBs: number;
+  status: InternetPaymentStatus;
+  isCredit: boolean;
+  creditDueDate?: string; // Fecha compromiso de pago del resto (YYYY-MM-DD)
+  isAdvancePayment?: boolean; // Pago por adelantado de mes o meses futuros (solo Divisas $)
+  advanceMonths?: string[]; // Meses cubiertos en el adelanto (YYYY-MM)
+  advanceGroupId?: string; // Identificador de grupo si se adelantaron múltiples meses juntos
+  notes?: string;
+  operatorName: string;
+  operatorUsername: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export interface CustomerInfo {
   name: string;
   idDoc: string; // C.I. / RIF
   phone: string;
   email?: string;
   address?: string;
+  contractNumber?: string;
+  ip?: string;
+  mac?: string;
+  hasMoreContracts?: boolean;
+  contracts?: CustomerContract[];
+  registrationDate?: string; // YYYY-MM-DD
+  cutoffDay?: number; // Por defecto 10 (corte a medianoche día 10 de cada mes)
+  cutoffDate?: string; // YYYY-MM-DD (próxima fecha de corte)
+  internetPlanId?: string;
+  internetPlanName?: string;
+  internetServiceStatus?: InternetServiceStatus;
+  lastPaidMonth?: string; // YYYY-MM
 }
 
 export interface CustomerRecord extends CustomerInfo {
@@ -412,3 +500,65 @@ export interface WarrantyReturn {
   operatorUsername: string;
   createdAt: string;
 }
+
+export type InstallationOrderStatus =
+  | 'PROGRAMADA'
+  | 'EN_CAMPO'
+  | 'REPROGRAMADA'
+  | 'INSTALADA'
+  | 'ANULADA';
+
+export interface InstallationOrderItem {
+  saleItemId: string;
+  productId: string;
+  productName: string;
+  sku: string;
+  brand: string;
+  model: string;
+  isONT: boolean;
+  quantity: number;
+  unit: string;
+  selectedSerials?: Array<{
+    serialNumber: string;
+    macAddress: string;
+    unitId?: string;
+  }>;
+}
+
+export interface InstallationOrder {
+  id: string;
+  orderNumber: string; // INST-2026-0001
+  invoiceId: string;
+  invoiceNumber: string;
+  invoiceDate: string;
+  customer: CustomerInfo;
+  items: InstallationOrderItem[];
+  technicianName: string;
+  scheduledDate: string; // YYYY-MM-DD
+  originalScheduledDate?: string; // Guardado si se reprograma por cambio de día
+  status: InstallationOrderStatus;
+  notes?: string;
+  assignedIp?: string;
+  opticalPowerDbi?: string;
+  temperatureC?: string;
+  napBoxNumber?: string;
+  fieldObservation?: string;
+  installedAt?: string;
+  installedBy?: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
+export interface Technician {
+  id: string;
+  name: string;
+  idDoc?: string;
+  phone?: string;
+  specialty?: string;
+  active: boolean;
+  createdAt: string;
+  updatedAt?: string;
+}
+

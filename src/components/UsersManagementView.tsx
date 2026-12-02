@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   Cloud,
   FileSpreadsheet,
   KeyRound,
+  RotateCcw,
   Shield,
   Trash2,
   UserPlus,
@@ -26,6 +28,7 @@ export const UsersManagementView: React.FC = () => {
     deleteOperatorUser,
     updateOperatorPassword,
     syncAllToCloud,
+    clearAllDataToZero,
     products,
     ontUnits,
     dailyCashRecords,
@@ -46,6 +49,9 @@ export const UsersManagementView: React.FC = () => {
   const [updatedPass, setUpdatedPass] = useState('');
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncSuccess, setSyncSuccess] = useState(false);
+  const [isWipeModalOpen, setIsWipeModalOpen] = useState(false);
+  const [isWiping, setIsWiping] = useState(false);
+  const [wipeSuccess, setWipeSuccess] = useState(false);
 
   const handleOpenAddModal = () => {
     setNewUsername('');
@@ -101,6 +107,19 @@ export const UsersManagementView: React.FC = () => {
     }
   };
 
+  const handleConfirmWipeAll = async () => {
+    setIsWiping(true);
+    setWipeSuccess(false);
+    try {
+      await clearAllDataToZero();
+      setIsWipeModalOpen(false);
+      setWipeSuccess(true);
+      setTimeout(() => setWipeSuccess(false), 5000);
+    } finally {
+      setIsWiping(false);
+    }
+  };
+
   return (
     <div className="space-y-3 text-slate-900 font-sans">
       {/* Cabecera estilo Screenshot 3 */}
@@ -116,6 +135,15 @@ export const UsersManagementView: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
+          <button
+            type="button"
+            onClick={() => setIsWipeModalOpen(true)}
+            className="tpv-btn-bevel flex items-center gap-1.5 px-3 py-1.5 font-bold text-[#b91c1c] border-[#fca5a5] cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Vaciar Módulos (Desde Cero)</span>
+          </button>
+
           <button
             type="button"
             onClick={handleSyncCloud}
@@ -141,6 +169,13 @@ export const UsersManagementView: React.FC = () => {
         <div className="p-2.5 bg-[#dcfce7] border border-[#86efac] flex items-center gap-2 text-xs text-[#166534] font-semibold">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>¡Todos los datos (inventario, ONTs, movimientos, cuadres y usuarios) sincronizados con Firestore!</span>
+        </div>
+      )}
+
+      {wipeSuccess && (
+        <div className="p-2.5 bg-[#dcfce7] border border-[#86efac] flex items-center gap-2 text-xs text-[#166534] font-semibold">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>¡Todos los módulos fueron vaciados en la nube y localmente! El sistema está en limpio para empezar desde cero.</span>
         </div>
       )}
 
@@ -320,7 +355,7 @@ export const UsersManagementView: React.FC = () => {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
           <div className="bg-[#ece9d8] border-2 border-[#0b3c75] w-full max-w-md shadow-2xl overflow-hidden">
             <div className="tpv-titlebar px-3 py-1.5 flex items-center justify-between text-xs font-bold">
-              <span>Registrar Nuevo Operador - Redsurca S.A.</span>
+              <span>Registrar Nuevo Operador - Red Suramerica, C.A. (REDSURCA)</span>
               <button
                 type="button"
                 onClick={() => setIsAddModalOpen(false)}
@@ -434,6 +469,55 @@ export const UsersManagementView: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* Modal: Confirmar Vaciar Todos los Módulos */}
+      {isWipeModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="bg-[#ece9d8] border-2 border-[#b91c1c] w-full max-w-md shadow-2xl overflow-hidden">
+            <div className="bg-[#b91c1c] text-white px-3 py-1.5 flex items-center justify-between text-xs font-bold">
+              <span className="flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4" />
+                <span>Confirmar Limpieza Total del Sistema</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => !isWiping && setIsWipeModalOpen(false)}
+                className="w-5 h-5 bg-[#7f1d1d] text-white font-bold flex items-center justify-center cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-4 space-y-3 text-xs text-slate-900">
+              <p className="font-semibold text-[#991b1b]">
+                Esta acción eliminará permanentemente todos los registros en Firestore y en el navegador:
+              </p>
+              <ul className="list-disc pl-5 space-y-1 text-slate-700">
+                <li>Almacén, productos, seriales ONT y movimientos</li>
+                <li>Proveedores, clientes, facturas de venta y cuadres de caja</li>
+                <li>Devoluciones, reemplazos y categorías personalizadas</li>
+                <li>Operadores adicionales (se conservará únicamente tu usuario Administrador)</li>
+              </ul>
+              <div className="flex justify-end gap-2 pt-2 border-t border-[#c8c3b4]">
+                <button
+                  type="button"
+                  disabled={isWiping}
+                  onClick={() => setIsWipeModalOpen(false)}
+                  className="tpv-btn-bevel px-3.5 py-1.5 font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={isWiping}
+                  onClick={handleConfirmWipeAll}
+                  className="px-4 py-1.5 font-bold bg-[#b91c1c] hover:bg-[#991b1b] text-white cursor-pointer disabled:opacity-50"
+                >
+                  {isWiping ? 'Borrando todo...' : 'Sí, Borrar Todo y Empezar de Cero'}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

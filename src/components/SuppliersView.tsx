@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   Eye,
@@ -20,16 +20,28 @@ export const SuppliersView: React.FC = () => {
     addSupplier,
     updateSupplier,
     deleteSupplier,
+    deleteMovement,
+    clearSupplierMovements,
     categories,
     addCategory,
     getCategoryName,
+    globalSearchQuery,
   } = useInventory();
 
   const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    if (globalSearchQuery.trim()) {
+      setSearch(globalSearchQuery);
+    }
+  }, [globalSearchQuery]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
   const [selectedSupplierForMovements, setSelectedSupplierForMovements] = useState<Supplier | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmClearSupplierMovs, setConfirmClearSupplierMovs] = useState(false);
+  const [isClearingSupplierMovs, setIsClearingSupplierMovs] = useState(false);
+  const [deletingMovId, setDeletingMovId] = useState<string | null>(null);
 
   // Form State
   const [name, setName] = useState('');
@@ -343,7 +355,7 @@ export const SuppliersView: React.FC = () => {
               </button>
             </div>
             <div className="p-4 space-y-3 text-xs">
-              <div className="bg-white border border-[#94a3b8] p-3 flex flex-wrap justify-between gap-2">
+              <div className="bg-white border border-[#94a3b8] p-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <span className="text-[10px] uppercase font-bold text-slate-500 block">Contacto:</span>
                   <strong>{selectedSupplierForMovements.contactPerson || '—'}</strong> · Tel:{' '}
@@ -353,11 +365,52 @@ export const SuppliersView: React.FC = () => {
                   <span className="text-[10px] uppercase font-bold text-slate-500 block">Dirección:</span>
                   <span>{selectedSupplierForMovements.address || 'Almacén Central'}</span>
                 </div>
-                <div className="text-right">
-                  <span className="text-[10px] uppercase font-bold text-slate-500 block">Despachos:</span>
-                  <strong className="font-mono text-[#0b3c75]">
-                    {movements.filter((m) => m.supplierId === selectedSupplierForMovements.id).length}
-                  </strong>
+                <div className="flex items-center gap-3">
+                  <div className="text-right">
+                    <span className="text-[10px] uppercase font-bold text-slate-500 block">Despachos:</span>
+                    <strong className="font-mono text-[#0b3c75]">
+                      {movements.filter((m) => m.supplierId === selectedSupplierForMovements.id).length}
+                    </strong>
+                  </div>
+                  {movements.some((m) => m.supplierId === selectedSupplierForMovements.id) &&
+                    (!confirmClearSupplierMovs ? (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearSupplierMovs(true)}
+                        className="px-2.5 py-1 text-[11px] font-bold bg-[#dc2626] hover:bg-[#b91c1c] text-white border border-[#991b1b] flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Dejar Recepciones y Seriales en 0</span>
+                      </button>
+                    ) : (
+                      <div className="flex items-center gap-1 bg-[#fef2f2] border border-[#fca5a5] px-2 py-1">
+                        <span className="text-[11px] font-bold text-[#991b1b]">¿Vaciar todo?</span>
+                        <button
+                          type="button"
+                          disabled={isClearingSupplierMovs}
+                          onClick={async () => {
+                            setIsClearingSupplierMovs(true);
+                            try {
+                              await clearSupplierMovements(selectedSupplierForMovements.id);
+                              setConfirmClearSupplierMovs(false);
+                            } finally {
+                              setIsClearingSupplierMovs(false);
+                            }
+                          }}
+                          className="px-2 py-0.5 text-[10px] font-bold bg-[#dc2626] text-white border border-[#991b1b] cursor-pointer disabled:opacity-50"
+                        >
+                          {isClearingSupplierMovs ? 'Limpiando...' : 'Sí, Dejar en 0'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isClearingSupplierMovs}
+                          onClick={() => setConfirmClearSupplierMovs(false)}
+                          className="tpv-btn-bevel px-2 py-0.5 text-[10px] font-semibold cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    ))}
                 </div>
               </div>
 
@@ -370,14 +423,15 @@ export const SuppliersView: React.FC = () => {
                       <th className="py-2 px-3 border-r border-[#cbd5e1]">Mercancía</th>
                       <th className="py-2 px-3 border-r border-[#cbd5e1] text-right">Cantidad</th>
                       <th className="py-2 px-3 border-r border-[#cbd5e1]">Seriales</th>
-                      <th className="py-2 px-3">Responsable</th>
+                      <th className="py-2 px-3 border-r border-[#cbd5e1]">Responsable</th>
+                      <th className="py-2 px-3 text-center">Acción</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#e5e7eb]">
                     {movements.filter((m) => m.supplierId === selectedSupplierForMovements.id).length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="py-8 text-center text-slate-500">
-                          No hay recepciones registradas para este proveedor todavía.
+                        <td colSpan={7} className="py-8 text-center text-slate-500">
+                          No hay recepciones ni seriales registradas para este proveedor.
                         </td>
                       </tr>
                     ) : (
@@ -403,7 +457,26 @@ export const SuppliersView: React.FC = () => {
                                 ? m.selectedSerials.map((s) => s.serialNumber).join(', ')
                                 : '—'}
                             </td>
-                            <td className="py-1.5 px-3 text-[11px]">{m.createdBy}</td>
+                            <td className="py-1.5 px-3 border-r border-[#e5e7eb] text-[11px]">{m.createdBy}</td>
+                            <td className="py-1.5 px-3 text-center">
+                              <button
+                                type="button"
+                                disabled={deletingMovId === m.id}
+                                onClick={async () => {
+                                  setDeletingMovId(m.id);
+                                  try {
+                                    await deleteMovement(m.id);
+                                  } finally {
+                                    setDeletingMovId(null);
+                                  }
+                                }}
+                                title="Eliminar registro"
+                                className="tpv-btn-bevel px-2 py-0.5 text-[10px] text-[#b91c1c] hover:bg-[#fee2e2] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>{deletingMovId === m.id ? '...' : 'Quitar'}</span>
+                              </button>
+                            </td>
                           </tr>
                         ))
                     )}
@@ -414,7 +487,10 @@ export const SuppliersView: React.FC = () => {
               <div className="flex justify-end">
                 <button
                   type="button"
-                  onClick={() => setSelectedSupplierForMovements(null)}
+                  onClick={() => {
+                    setConfirmClearSupplierMovs(false);
+                    setSelectedSupplierForMovements(null);
+                  }}
                   className="tpv-btn-bevel px-4 py-1.5 font-semibold cursor-pointer"
                 >
                   Cerrar
@@ -430,7 +506,7 @@ export const SuppliersView: React.FC = () => {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto">
           <div className="bg-[#ece9d8] border-2 border-[#0b3c75] w-full max-w-lg shadow-2xl overflow-hidden">
             <div className="tpv-titlebar px-3 py-1.5 flex items-center justify-between text-xs font-bold">
-              <span>{editingSupplier ? 'Editar Proveedor' : 'Registrar Nuevo Proveedor'} - Redsurca S.A.</span>
+              <span>{editingSupplier ? 'Editar Proveedor' : 'Registrar Nuevo Proveedor'} - Red Suramerica, C.A. (REDSURCA)</span>
               <button
                 type="button"
                 onClick={() => setIsModalOpen(false)}

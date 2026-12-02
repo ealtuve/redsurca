@@ -68,8 +68,8 @@ export const EntryModal: React.FC<EntryModalProps> = ({
 
     const parsed: Array<{ serialNumber: string; macAddress: string }> = [];
     lines.forEach((line) => {
-      const parts = line.split(/[,;\t]+/);
-      const sn = parts[0]?.trim().toUpperCase() || '';
+      const parts = line.split(/[,;\t|]+|\s+/).filter(Boolean);
+      const sn = parts[0]?.trim().toUpperCase().slice(0, 64) || '';
       const mac = parts[1]?.trim().toUpperCase() || '';
       if (sn) {
         parsed.push({ serialNumber: sn, macAddress: mac });
@@ -142,7 +142,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
         <div className="tpv-titlebar flex items-center justify-between px-3 py-1.5 text-xs font-bold">
           <div className="flex items-center gap-2">
             <ArrowDownLeft className="w-4 h-4 text-emerald-300" />
-            <span>Registrar Entrada de Mercancía / Seriales S/N - Redsurca S.A.</span>
+            <span>Registrar Entrada de Mercancía / Seriales S/N - Red Suramerica, C.A. (REDSURCA)</span>
           </div>
           <button
             type="button"
@@ -242,7 +242,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                     rows={4}
                     value={batchSerialsText}
                     onChange={(e) => setBatchSerialsText(e.target.value)}
-                    placeholder="SERIAL,MAC (uno por línea)"
+                    placeholder="SERIAL[,MAC opcional] (uno por línea)"
                     className="w-full bg-white border border-[#94a3b8] p-2 font-mono"
                   />
                   <div className="flex justify-end gap-2">
@@ -281,7 +281,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                         type="text"
                         value={row.macAddress}
                         onChange={(e) => handleUpdateOntRow(idx, 'macAddress', e.target.value)}
-                        placeholder="MAC ej. 74:B5:7E:..."
+                        placeholder="MAC (opcional) ej. 74:B5:7E:..."
                         className="flex-1 bg-white border border-[#94a3b8] px-2 py-1 font-mono uppercase"
                       />
                       {ontRows.length > 1 && (

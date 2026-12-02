@@ -1,5 +1,5 @@
 {
-  "name": "LogiNet ISP - Control de Almacén e Inventario",
+  "name": "RESURCA - Control de Almacén e Inventario",
   "description": "Sistema profesional de control de entradas, salidas, trazabilidad de seriales CPE/ONT y gestión logística para proveedores de internet (ISP).",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

@@ -23,14 +23,24 @@ import {
 } from 'lucide-react';
 import { useInventory } from '../context/InventoryContext';
 import { Product, ProductCategory, Supplier } from '../types/inventory';
+import { SuppliersView } from './SuppliersView';
 
 interface PurchaseLineItem {
   lineId: string;
   product: Product;
   purchaseUnits: number;
   unitCostUSD: number;
+  salePriceUSD: number;
   serials: Array<{ serialNumber: string; macAddress: string }>;
 }
+
+const IVA_RATE = 0.16;
+const splitIncludedIva = (totalWithIva: number) => {
+  const safe = Number.isFinite(totalWithIva) && totalWithIva > 0 ? totalWithIva : 0;
+  const base = Number((safe / (1 + IVA_RATE)).toFixed(2));
+  const iva = Number((safe - base).toFixed(2));
+  return { base, iva, total: Number(safe.toFixed(2)) };
+};
 
 export const MerchandiseView: React.FC = () => {
   const {
@@ -39,6 +49,7 @@ export const MerchandiseView: React.FC = () => {
     movements,
     ontUnits,
     addProduct,
+    updateProduct,
     addSupplier,
     updateSupplier,
     registerEntry,
@@ -46,7 +57,18 @@ export const MerchandiseView: React.FC = () => {
     currentUser,
     categories,
     addCategory,
+    activeTab,
+    globalSearchQuery,
+    globalSearchIntent,
   } = useInventory();
+
+  const [merchandiseSubTab, setMerchandiseSubTab] = useState<'compras' | 'proveedores'>('compras');
+
+  const isEquipmentCategory = (catId: string, catName?: string): boolean => {
+    if (catId === 'ONT_CPE') return true;
+    const target = `${catId} ${catName || ''}`;
+    return /\b(ont|onu|cpe|router|antena|mikrotik|olt|modem|switch|equipo)\b/i.test(target);
+  };
 
   const todayISO = useMemo(() => new Date().toISOString().slice(0, 10), []);
   const currentYear = useMemo(() => new Date().getFullYear().toString(), []);
@@ -54,7 +76,7 @@ export const MerchandiseView: React.FC = () => {
   // Header & GroupBox State
   const [fiscalYear, setFiscalYear] = useState(currentYear);
   const [purchaseNumber, setPurchaseNumber] = useState(() => String(movements.filter((m) => m.type === 'ENTRADA').length + 1));
-  const [storeName, setStoreName] = useState('Redsurca S.A.');
+  const [storeName, setStoreName] = useState('Red Suramerica, C.A. (REDSURCA)');
   const [purchaseDate, setPurchaseDate] = useState(todayISO);
 
   // Step 1: Supplier Lookup, Data Display & Registration
@@ -86,6 +108,7 @@ export const MerchandiseView: React.FC = () => {
   const [invoiceDate, setInvoiceDate] = useState(todayISO);
 
   const [purchaseStatus, setPurchaseStatus] = useState<'en_proceso' | 'cerrada'>('en_proceso');
+  const [isClosingPurchase, setIsClosingPurchase] = useState(false);
 
   // Step 2: Product Autocomplete Search, Scanner & Line Items
   const [barcodeInput, setBarcodeInput] = useState('');
@@ -111,6 +134,9 @@ export const MerchandiseView: React.FC = () => {
   const [isPrintAlbaranOpen, setIsPrintAlbaranOpen] = useState(false);
   const [serialEditorLineId, setSerialEditorLineId] = useState<string | null>(null);
   const [serialEditorText, setSerialEditorText] = useState('');
+  const [serialEditorRows, setSerialEditorRows] = useState<Array<{ serialNumber: string; macAddress: string }>>([]);
+  const [serialEditorMode, setSerialEditorMode] = useState<'rows' | 'bulk'>('rows');
+  const [serialEditorError, setSerialEditorError] = useState<string | null>(null);
 
   // New Catalog Product Form State
   const [sku, setSku] = useState('');
@@ -119,7 +145,7 @@ export const MerchandiseView: React.FC = () => {
   const [brand, setBrand] = useState('');
   const [model, setModel] = useState('');
   const [unit, setUnit] = useState<Product['unit']>('unidad');
-  const [isONT, setIsONT] = useState(true);
+  const [isONT, setIsONT] = useState(false);
   const [costUnitUSD, setCostUnitUSD] = useState(35);
   const [salePriceUSD, setSalePriceUSD] = useState(47);
   const [minStock, setMinStock] = useState(5);
@@ -175,11 +201,54 @@ export const MerchandiseView: React.FC = () => {
   );
 
   const totalAmountUSD = useMemo(
-    () => lines.reduce((acc, l) => acc + l.purchaseUnits * l.unitCostUSD, 0),
+    () => Number(lines.reduce((acc, l) => acc + l.purchaseUnits * l.unitCostUSD, 0).toFixed(2)),
     [lines]
   );
 
+  // Desglose de IVA (16% incluido en el monto total — NO se suma IVA encima)
+  const purchaseIvaBreakdown = useMemo(() => splitIncludedIva(totalAmountUSD), [totalAmountUSD]);
+  const purchaseBaseUSD = purchaseIvaBreakdown.base;
+  const purchaseTaxUSD = purchaseIvaBreakdown.iva;
+
+  const totalSaleValueUSD = useMemo(
+    () => Number(lines.reduce((acc, l) => acc + l.purchaseUnits * l.salePriceUSD, 0).toFixed(2)),
+    [lines]
+  );
+  const saleValueBreakdown = useMemo(() => splitIncludedIva(totalSaleValueUSD), [totalSaleValueUSD]);
+
   const totalAmountBs = useMemo(() => totalAmountUSD * exchangeRate, [totalAmountUSD, exchangeRate]);
+
+  // Sincronizar búsqueda global desde la barra superior
+  useEffect(() => {
+    if (activeTab !== 'mercancia') return;
+    if (globalSearchIntent && globalSearchIntent.productId) {
+      const targetProd = products.find((p) => p.id === globalSearchIntent.productId);
+      if (targetProd) {
+        setMerchandiseSubTab('compras');
+        if (selectedSupplier) {
+          addProductToPurchase(targetProd);
+          setBarcodeInput('');
+          setIsProductDropdownOpen(false);
+        } else {
+          setBarcodeInput(targetProd.sku || targetProd.name);
+          setSupplierStepNotice(
+            `Producto "${targetProd.name}" listo. Seleccione un proveedor en el Paso 1 para agregarlo a la compra.`
+          );
+          setIsSupplierDropdownOpen(true);
+        }
+        return;
+      }
+    }
+    if (globalSearchQuery.trim()) {
+      if (!selectedSupplier) {
+        setSupplierLookupQuery(globalSearchQuery);
+        setIsSupplierDropdownOpen(true);
+      } else {
+        setBarcodeInput(globalSearchQuery);
+        setIsProductDropdownOpen(true);
+      }
+    }
+  }, [activeTab, globalSearchQuery, globalSearchIntent]);
 
   const entryMovements = useMemo(
     () => movements.filter((m) => m.type === 'ENTRADA'),
@@ -221,6 +290,7 @@ export const MerchandiseView: React.FC = () => {
   // Auto-focus supplier search on mount / new purchase when no supplier is selected
   useEffect(() => {
     if (
+      merchandiseSubTab === 'compras' &&
       !selectedSupplier &&
       !isSupplierModalOpen &&
       !isNewProductModalOpen &&
@@ -230,7 +300,7 @@ export const MerchandiseView: React.FC = () => {
         supplierSearchInputRef.current?.focus();
       }, 40);
     }
-  }, [selectedSupplier, isSupplierModalOpen, isNewProductModalOpen, notFoundSupplierQuery]);
+  }, [merchandiseSubTab, selectedSupplier, isSupplierModalOpen, isNewProductModalOpen, notFoundSupplierQuery]);
 
   // Focus prompt buttons when "not found" confirmation banners appear
   useEffect(() => {
@@ -438,13 +508,18 @@ export const MerchandiseView: React.FC = () => {
     }
 
     const newLineId = `LN-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const defaultCost = Number((prod.costUnitUSD || 0).toFixed(2));
+    const defaultSale = Number(
+      (prod.salePriceUSD && prod.salePriceUSD > 0 ? prod.salePriceUSD : defaultCost).toFixed(2)
+    );
     setLines((prev) => [
       ...prev,
       {
         lineId: newLineId,
         product: prod,
         purchaseUnits: qtyToSet && qtyToSet > 0 ? qtyToSet : 1,
-        unitCostUSD: prod.costUnitUSD || 0,
+        unitCostUSD: defaultCost,
+        salePriceUSD: defaultSale,
         serials: [],
       },
     ]);
@@ -525,7 +600,11 @@ export const MerchandiseView: React.FC = () => {
     setIsProductDropdownOpen(true);
   };
 
-  const handleUpdateLine = (lineId: string, field: 'purchaseUnits' | 'unitCostUSD', value: number) => {
+  const handleUpdateLine = (
+    lineId: string,
+    field: 'purchaseUnits' | 'unitCostUSD' | 'salePriceUSD',
+    value: number
+  ) => {
     if (purchaseStatus === 'cerrada') return;
     setLines((prev) =>
       prev.map((l) =>
@@ -539,44 +618,132 @@ export const MerchandiseView: React.FC = () => {
     setLines((prev) => prev.filter((l) => l.lineId !== lineId));
   };
 
-  const handleOpenSerialEditor = (line: PurchaseLineItem) => {
-    setSerialEditorLineId(line.lineId);
-    setSerialEditorText(
-      line.serials.map((s) => (s.macAddress ? `${s.serialNumber}, ${s.macAddress}` : s.serialNumber)).join('\n')
-    );
-  };
-
-  const handleSaveSerialEditor = () => {
-    if (!serialEditorLineId) return;
-    const parsed = serialEditorText
+  const parseSerialBulkLines = (
+    rawText: string
+  ): Array<{ serialNumber: string; macAddress: string }> => {
+    return rawText
       .split('\n')
       .map((row) => row.trim())
       .filter(Boolean)
       .map((row) => {
-        const parts = row.split(/[,;\t]+/);
+        const parts = row.split(/[,;\t|]+|\s+/).filter(Boolean);
         return {
-          serialNumber: (parts[0] || '').trim().toUpperCase(),
-          macAddress: (parts[1] || 'N/A').trim().toUpperCase(),
+          serialNumber: (parts[0] || '').trim().toUpperCase().slice(0, 64),
+          macAddress: (parts[1] || '').trim().toUpperCase(),
         };
       })
       .filter((s) => s.serialNumber.length > 0);
+  };
+
+  const handleOpenSerialEditor = (line: PurchaseLineItem) => {
+    setSerialEditorLineId(line.lineId);
+    setSerialEditorMode('rows');
+    setSerialEditorError(null);
+    const targetCount = Math.max(1, line.purchaseUnits || 1, line.serials.length);
+    const initialRows: Array<{ serialNumber: string; macAddress: string }> = [];
+    for (let i = 0; i < targetCount; i++) {
+      if (line.serials[i]) {
+        initialRows.push({
+          serialNumber: line.serials[i].serialNumber,
+          macAddress: line.serials[i].macAddress === 'N/A' ? '' : line.serials[i].macAddress,
+        });
+      } else {
+        initialRows.push({ serialNumber: '', macAddress: '' });
+      }
+    }
+    setSerialEditorRows(initialRows);
+    setSerialEditorText(
+      line.serials
+        .map((s) =>
+          s.macAddress && s.macAddress !== 'N/A'
+            ? `${s.serialNumber}, ${s.macAddress}`
+            : s.serialNumber
+        )
+        .join('\n')
+    );
+  };
+
+  const handleApplyBulkSerialText = () => {
+    setSerialEditorError(null);
+    const parsed = parseSerialBulkLines(serialEditorText);
+    if (parsed.length === 0) {
+      setSerialEditorError('No se detectaron seriales válidos en el texto pegado.');
+      return;
+    }
+    setSerialEditorRows(parsed);
+    setSerialEditorMode('rows');
+  };
+
+  const handleSaveSerialEditor = () => {
+    if (!serialEditorLineId) return;
+    setSerialEditorError(null);
+
+    const sourceRows =
+      serialEditorMode === 'bulk' && serialEditorText.trim().length > 0
+        ? parseSerialBulkLines(serialEditorText)
+        : serialEditorRows;
+
+    const cleaned = sourceRows
+      .map((r) => ({
+        serialNumber: (r.serialNumber || '').trim().toUpperCase().slice(0, 64),
+        macAddress: (r.macAddress || '').trim().toUpperCase() || 'N/A',
+      }))
+      .filter((r) => r.serialNumber.length > 0);
+
+    const seen = new Set<string>();
+    for (const item of cleaned) {
+      if (seen.has(item.serialNumber)) {
+        setSerialEditorError(`Serial duplicado detectado: ${item.serialNumber}. Corrígelo antes de guardar.`);
+        return;
+      }
+      seen.add(item.serialNumber);
+    }
+
+    const targetLine = lines.find((l) => l.lineId === serialEditorLineId);
+    if (targetLine && cleaned.length > 0 && !targetLine.product.isONT) {
+      const liveProd = products.find((p) => p.id === targetLine.product.id) || targetLine.product;
+      updateProduct({ ...liveProd, isONT: true });
+    }
 
     setLines((prev) =>
       prev.map((l) =>
         l.lineId === serialEditorLineId
           ? {
               ...l,
-              serials: parsed,
-              purchaseUnits: parsed.length > 0 ? parsed.length : l.purchaseUnits,
+              product: cleaned.length > 0 ? { ...l.product, isONT: true } : l.product,
+              serials: cleaned,
+              purchaseUnits: cleaned.length > 0 ? cleaned.length : l.purchaseUnits,
             }
           : l
       )
     );
     setSerialEditorLineId(null);
+    setSerialEditorError(null);
   };
 
-  const handleClosePurchase = () => {
+  const handleDisableProductSerials = (targetLine: PurchaseLineItem) => {
     if (purchaseStatus === 'cerrada') return;
+    const liveProd = products.find((p) => p.id === targetLine.product.id) || targetLine.product;
+    updateProduct({ ...liveProd, isONT: false });
+    setLines((prev) =>
+      prev.map((l) =>
+        l.lineId === targetLine.lineId
+          ? { ...l, product: { ...l.product, isONT: false }, serials: [] }
+          : l
+      )
+    );
+    if (serialEditorLineId === targetLine.lineId) {
+      setSerialEditorLineId(null);
+      setSerialEditorError(null);
+    }
+    setFeedbackMsg({
+      type: 'ok',
+      text: `El producto "${targetLine.product.name}" fue configurado sin Serial ni MAC; se ingresará por cantidad directa.`,
+    });
+  };
+
+  const handleClosePurchase = async () => {
+    if (purchaseStatus === 'cerrada' || isClosingPurchase) return;
     if (!selectedSupplier) {
       setSupplierStepNotice('Primero debe buscar o registrar el proveedor antes de cerrar la compra.');
       supplierSearchInputRef.current?.focus();
@@ -590,14 +757,14 @@ export const MerchandiseView: React.FC = () => {
       return;
     }
 
-    // Validate ONT serials
+    // Validate ONT / serialized equipment serials
     const missingOntSerials = lines.find(
-      (l) => l.product.isONT && l.serials.length < l.purchaseUnits
+      (l) => (l.product.isONT || l.serials.length > 0) && l.serials.length < l.purchaseUnits
     );
     if (missingOntSerials) {
       setFeedbackMsg({
         type: 'err',
-        text: `El equipo ONT "${missingOntSerials.product.name}" requiere ${missingOntSerials.purchaseUnits} serial(es) S/N registrados. Haz clic en "S/N (X)" en la fila para cargarlos.`,
+        text: `El equipo "${missingOntSerials.product.name}" requiere ${missingOntSerials.purchaseUnits} serial(es) S/N registrados (tienes ${missingOntSerials.serials.length}). Haz clic en "S/N (${missingOntSerials.serials.length}/${missingOntSerials.purchaseUnits})" en la fila para cargarlos.`,
       });
       return;
     }
@@ -606,23 +773,57 @@ export const MerchandiseView: React.FC = () => {
       ? `COMP-${purchaseNumber} / FAC-${invoiceNumber.trim()}`
       : `COMP-${purchaseNumber}`;
 
-    lines.forEach((line) => {
-      if (line.purchaseUnits <= 0) return;
-      registerEntry({
-        productId: line.product.id,
-        supplierId: selectedSupplierId || undefined,
-        invoiceOrDoc: docRef,
-        quantity: line.purchaseUnits,
-        serials: line.product.isONT ? line.serials : undefined,
-        notes: `Compra cerrada #${purchaseNumber} (${storeName})`,
-      });
-    });
+    setIsClosingPurchase(true);
+    setFeedbackMsg(null);
 
-    setPurchaseStatus('cerrada');
-    setFeedbackMsg({
-      type: 'ok',
-      text: `Compra #${purchaseNumber} cerrada y sincronizada en almacén (${totalUnits} unidades ingresadas).`,
-    });
+    try {
+      for (const line of lines) {
+        if (line.purchaseUnits <= 0) continue;
+        const liveProd = products.find((p) => p.id === line.product.id) || line.product;
+        const updatedCost = Number(line.unitCostUSD.toFixed(2));
+        const updatedSale = Number(line.salePriceUSD.toFixed(2));
+        let snapshotProd = liveProd;
+        if (
+          updatedCost !== liveProd.costUnitUSD ||
+          (updatedSale > 0 && updatedSale !== liveProd.salePriceUSD)
+        ) {
+          snapshotProd = {
+            ...liveProd,
+            costUnitUSD: updatedCost,
+            salePriceUSD: updatedSale > 0 ? updatedSale : liveProd.salePriceUSD,
+          };
+          updateProduct(snapshotProd);
+        }
+        const hasSerials = line.product.isONT || line.serials.length > 0;
+        await registerEntry({
+          productId: line.product.id,
+          productSnapshot: snapshotProd,
+          supplierId: selectedSupplierId || undefined,
+          invoiceOrDoc: docRef,
+          quantity: line.purchaseUnits,
+          serials: hasSerials ? line.serials : undefined,
+          notes: `Compra cerrada #${purchaseNumber} (${storeName}) · Base $${splitIncludedIva(line.purchaseUnits * updatedCost).base.toFixed(2)} + IVA 16% $${splitIncludedIva(line.purchaseUnits * updatedCost).iva.toFixed(2)}`,
+        });
+      }
+
+      const savedSerialCount = lines.reduce((acc, l) => acc + l.serials.length, 0);
+      setPurchaseStatus('cerrada');
+      setFeedbackMsg({
+        type: 'ok',
+        text:
+          savedSerialCount > 0
+            ? `Compra #${purchaseNumber} cerrada y guardada en la nube (${totalUnits} unidades y ${savedSerialCount} Seriales S/N + MAC sincronizados).`
+            : `Compra #${purchaseNumber} cerrada y sincronizada en almacén (${totalUnits} unidades ingresadas).`,
+      });
+    } catch (error) {
+      console.error('Error al cerrar y guardar compra en Firestore:', error);
+      setFeedbackMsg({
+        type: 'err',
+        text: 'No se pudo completar el guardado en la nube. Verifica tu conexión e intenta nuevamente presionar "Cerrar y Guardar Compra".',
+      });
+    } finally {
+      setIsClosingPurchase(false);
+    }
   };
 
   const handleNewPurchase = () => {
@@ -659,15 +860,7 @@ export const MerchandiseView: React.FC = () => {
 
     const parsedSerials: Array<{ serialNumber: string; macAddress: string }> = [];
     if (!autoAddProductOnCreate && isONT && initialSerialsText.trim()) {
-      initialSerialsText
-        .split('\n')
-        .filter(Boolean)
-        .forEach((l) => {
-          const parts = l.split(/[,;\t]+/);
-          const sn = parts[0]?.trim().toUpperCase() || '';
-          const mac = parts[1]?.trim().toUpperCase() || '';
-          if (sn) parsedSerials.push({ serialNumber: sn, macAddress: mac });
-        });
+      parsedSerials.push(...parseSerialBulkLines(initialSerialsText));
     }
 
     const createdProd = addProduct({
@@ -743,6 +936,41 @@ export const MerchandiseView: React.FC = () => {
 
   return (
     <div className="space-y-2.5 text-slate-900 font-sans">
+      {/* SUB-MÓDULOS DE COMPRAS: REGISTRO DE MERCANCÍA Y PROVEEDORES */}
+      <div className="tpv-panel rounded-[2px] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 bg-[#f3f3f0]">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setMerchandiseSubTab('compras')}
+            className={`px-3 py-1.5 rounded-[2px] text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+              merchandiseSubTab === 'compras' ? 'tpv-btn-active' : 'tpv-btn-bevel'
+            }`}
+          >
+            <PackagePlus className="w-3.5 h-3.5 text-[#155aa1]" />
+            <span>Registro de Compras / Agregar Mercancía</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMerchandiseSubTab('proveedores')}
+            className={`px-3 py-1.5 rounded-[2px] text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+              merchandiseSubTab === 'proveedores' ? 'tpv-btn-active' : 'tpv-btn-bevel'
+            }`}
+          >
+            <Truck className="w-3.5 h-3.5 text-[#155aa1]" />
+            <span>Proveedores ({suppliers.length})</span>
+          </button>
+        </div>
+        <span className="text-[11px] text-slate-600 hidden sm:inline">
+          {merchandiseSubTab === 'compras'
+            ? 'Cargue facturas de compra, ingrese mercancía y registre equipos con o sin S/N.'
+            : 'Gestione el directorio de proveedores, rubros suministrados e historial de recepciones.'}
+        </span>
+      </div>
+
+      {merchandiseSubTab === 'proveedores' ? (
+        <SuppliersView />
+      ) : (
+        <>
       {/* FILA SUPERIOR DE CABECERA DE COMPRA (EXACTA SCREENSHOT 4) */}
       <div className="bg-[#ece9d8] border border-[#c8c3b4] px-3 py-2 flex flex-wrap items-center justify-between gap-3 text-xs">
         <div className="flex flex-wrap items-center gap-3">
@@ -779,7 +1007,7 @@ export const MerchandiseView: React.FC = () => {
             />
             <button
               type="button"
-              onClick={() => setStoreName('Redsurca S.A.')}
+              onClick={() => setStoreName('Red Suramerica, C.A. (REDSURCA)')}
               title="Restablecer tienda"
               className="tpv-btn-bevel px-1.5 py-1 text-[#b91c1c] font-bold"
             >
@@ -874,7 +1102,7 @@ export const MerchandiseView: React.FC = () => {
                         setIsSupplierDropdownOpen(false);
                       }
                     }}
-                    placeholder="Buscar proveedor por RIF o nombre..."
+                    placeholder="Escriba RIF o nombre del proveedor para buscar..."
                     className="tpv-input-yellow w-full pl-7 pr-6 py-1 text-xs font-bold text-slate-900 rounded-xs focus:outline-hidden focus:border-[#0b3c75]"
                   />
                   {supplierLookupQuery && (
@@ -893,7 +1121,7 @@ export const MerchandiseView: React.FC = () => {
                     </button>
                   )}
 
-                  {/* Supplier Autocomplete Dropdown */}
+                  {/* Supplier Autocomplete Dropdown (solo aparece al escribir una consulta) */}
                   {isSupplierDropdownOpen && supplierLookupQuery.trim().length > 0 && (
                     <div className="absolute left-0 right-0 top-full mt-0.5 bg-white border-2 border-[#0b3c75] rounded-xs shadow-xl max-h-60 overflow-y-auto z-50">
                       {matchingSuppliers.length === 0 ? (
@@ -1154,17 +1382,31 @@ export const MerchandiseView: React.FC = () => {
           !selectedSupplier ? 'opacity-80' : ''
         }`}
       >
-        {/* Totales izquierda */}
-        <div className="space-y-0.5 shrink-0 min-w-[165px]">
-          <div className="text-xs font-bold text-slate-900">
-            Total unidades:{' '}
+        {/* Totales izquierda con Desglose de IVA (16% incluido, NO se suma encima) */}
+        <div className="space-y-0.5 shrink-0 min-w-[235px] bg-white border border-[#cbd5e1] px-2.5 py-1.5 rounded-xs">
+          <div className="flex items-center justify-between gap-3 text-[11px] font-bold text-slate-800">
+            <span>Total unidades:</span>
             <span className="font-mono text-[#1d4ed8]">{totalUnits.toFixed(2)}</span>
           </div>
-          <div className="text-xs font-bold text-slate-900">
-            Total importe:{' '}
+          <div className="flex items-center justify-between gap-3 text-[11px] text-slate-700">
+            <span>Base Imponible (Sin IVA):</span>
+            <span className="font-mono font-semibold">${purchaseBaseUSD.toFixed(2)}</span>
+          </div>
+          <div className="flex items-center justify-between gap-3 text-[11px] text-slate-700">
+            <span>IVA Desglosado (16%):</span>
+            <span className="font-mono font-semibold text-[#0b3c75]">${purchaseTaxUSD.toFixed(2)}</span>
+          </div>
+          <div className="flex items-center justify-between gap-3 text-xs font-black text-slate-900 border-t border-[#e2e8f0] pt-0.5">
+            <span>Total Compra (IVA incl.):</span>
             <span className="font-mono text-[#b91c1c]">${totalAmountUSD.toFixed(2)}</span>
           </div>
-          <div className="text-[10px] font-mono text-slate-600">
+          {totalSaleValueUSD > 0 && (
+            <div className="flex items-center justify-between gap-3 text-[10px] text-[#15803d] font-bold border-t border-[#e2e8f0] pt-0.5">
+              <span>PVP Venta (Base ${saleValueBreakdown.base.toFixed(2)} + IVA ${saleValueBreakdown.iva.toFixed(2)}):</span>
+              <span className="font-mono">${totalSaleValueUSD.toFixed(2)}</span>
+            </div>
+          )}
+          <div className="text-[10px] font-mono text-slate-500 text-right">
             Bs. {totalAmountBs.toLocaleString('es-VE', { minimumFractionDigits: 2 })} (BCV {exchangeRate.toFixed(2)})
           </div>
         </div>
@@ -1268,8 +1510,8 @@ export const MerchandiseView: React.FC = () => {
                 }}
                 placeholder={
                   selectedSupplier
-                    ? 'Escriba SKU, código de barras, nombre o marca y presione <Enter>...'
-                    : 'Primero identifique o registre el proveedor en el Paso 1 arriba...'
+                    ? 'Escriba SKU, nombre o marca para buscar automáticamente...'
+                    : 'Primero seleccione el proveedor en el Paso 1 arriba...'
                 }
                 className="tpv-input-yellow w-full pl-8 pr-7 py-1.5 text-xs font-bold text-slate-900 rounded-xs focus:outline-hidden focus:border-[#0b3c75]"
               />
@@ -1288,7 +1530,7 @@ export const MerchandiseView: React.FC = () => {
                 </button>
               )}
 
-              {/* Live Product Search Dropdown */}
+              {/* Live Product Search Dropdown (solo aparece al escribir una consulta) */}
               {isProductDropdownOpen && selectedSupplier && barcodeInput.trim().length > 0 && (
                 <div className="absolute left-0 right-0 top-full mt-0.5 bg-white border-2 border-[#0b3c75] rounded-xs shadow-xl max-h-64 overflow-y-auto z-50">
                   {matchingSearchProducts.length === 0 ? (
@@ -1453,24 +1695,25 @@ export const MerchandiseView: React.FC = () => {
                 <th className="py-2 px-2.5 border-r border-[#cbd5e1] w-10 text-center">Ln.</th>
                 <th className="py-2 px-2.5 border-r border-[#cbd5e1] w-28">Artículo</th>
                 <th className="py-2 px-2.5 border-r border-[#cbd5e1]">Denominación</th>
-                <th className="py-2 px-2.5 border-r border-[#cbd5e1] text-right w-28">Unidades</th>
-                <th className="py-2 px-2.5 border-r border-[#cbd5e1] text-right w-28">Precio</th>
-                <th className="py-2 px-2.5 border-r border-[#cbd5e1] text-right w-24">Total</th>
-                <th className="py-2 px-2.5 border-r border-[#cbd5e1] text-center w-28">Estado</th>
+                <th className="py-2 px-2.5 border-r border-[#cbd5e1] text-right w-24">Unidades</th>
+                <th className="py-2 px-2.5 border-r border-[#cbd5e1] text-right w-32">Costo (IVA incl.)</th>
+                <th className="py-2 px-2.5 border-r border-[#cbd5e1] text-right w-36">PVP Venta (Desglose IVA)</th>
+                <th className="py-2 px-2.5 border-r border-[#cbd5e1] text-right w-32">Total Compra</th>
+                <th className="py-2 px-2.5 border-r border-[#cbd5e1] text-center w-24">Estado</th>
                 <th className="py-2 px-2.5 text-center w-24">Acción</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#e5e7eb]">
               {lines.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-16 text-center text-slate-500 text-xs">
+                  <td colSpan={9} className="py-16 text-center text-slate-500 text-xs">
                     {!selectedSupplier ? (
                       <>
                         <strong>Paso 1:</strong> Busca o registra primero el <strong>Proveedor</strong> arriba para comenzar la compra.
                       </>
                     ) : (
                       <>
-                        <strong>Paso 2:</strong> Busca un producto por SKU/nombre arriba o presiona{' '}
+                        <strong>Paso 2:</strong> Haz clic en el buscador de producto arriba o presiona{' '}
                         <strong>+ Agregar artículo manual</strong> para cargar mercancía en esta compra.
                       </>
                     )}
@@ -1478,7 +1721,9 @@ export const MerchandiseView: React.FC = () => {
                 </tr>
               ) : (
                 lines.map((line, index) => {
-                  const rowTotal = line.purchaseUnits * line.unitCostUSD;
+                  const rowTotal = Number((line.purchaseUnits * line.unitCostUSD).toFixed(2));
+                  const rowSplit = splitIncludedIva(rowTotal);
+                  const pvpSplit = splitIncludedIva(line.salePriceUSD);
                   return (
                     <tr key={line.lineId} className="tpv-row-yellow transition-colors">
                       <td className="py-2 px-2.5 border-r border-[#e5e7eb] text-center font-mono text-slate-600">
@@ -1491,12 +1736,40 @@ export const MerchandiseView: React.FC = () => {
                         <div className="font-semibold text-slate-900">{line.product.name}</div>
                         <div className="text-[10px] text-slate-500">
                           {line.product.brand} · {line.product.model}
-                          {line.product.isONT && (
-                            <span className="ml-2 text-[#1d4ed8] font-mono font-bold">
-                              [ONT S/N cargados: {line.serials.length}/{line.purchaseUnits}]
+                          {line.product.isONT || line.serials.length > 0 ? (
+                            <span
+                              className={`ml-2 font-mono font-bold ${
+                                line.serials.length >= line.purchaseUnits
+                                  ? 'text-[#15803d]'
+                                  : 'text-[#1d4ed8]'
+                              }`}
+                            >
+                              [S/N &amp; MAC: {line.serials.length}/{line.purchaseUnits}]
+                            </span>
+                          ) : (
+                            <span className="ml-2 text-slate-500 font-semibold">
+                              · Sin Serial / MAC
                             </span>
                           )}
                         </div>
+                        {line.serials.length > 0 && (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {line.serials.slice(0, 4).map((sn, idx) => (
+                              <span
+                                key={`${sn.serialNumber}-${idx}`}
+                                className="inline-block bg-[#eff6ff] border border-[#bfdbfe] text-[#0b3c75] px-1.5 py-0.5 text-[10px] font-mono rounded-xs"
+                              >
+                                S/N: {sn.serialNumber}
+                                {sn.macAddress && sn.macAddress !== 'N/A' ? ` · MAC: ${sn.macAddress}` : ''}
+                              </span>
+                            ))}
+                            {line.serials.length > 4 && (
+                              <span className="inline-block bg-slate-100 border border-slate-300 text-slate-700 px-1.5 py-0.5 text-[10px] font-mono rounded-xs">
+                                +{line.serials.length - 4} más
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td className="py-1.5 px-2.5 border-r border-[#e5e7eb] text-right">
                         <input
@@ -1520,7 +1793,7 @@ export const MerchandiseView: React.FC = () => {
                             }
                           }}
                           title="Indique la cantidad y presione <Enter> para buscar otro producto"
-                          className="w-20 bg-white border border-[#64748b] px-2 py-1 text-right font-mono font-bold text-slate-900 rounded-xs focus:bg-[#fef08a] focus:outline-hidden"
+                          className="w-16 bg-white border border-[#64748b] px-1.5 py-1 text-right font-mono font-bold text-slate-900 rounded-xs focus:bg-[#fef08a] focus:outline-hidden"
                         />
                       </td>
                       <td className="py-1.5 px-2.5 border-r border-[#e5e7eb] text-right">
@@ -1534,27 +1807,67 @@ export const MerchandiseView: React.FC = () => {
                             onChange={(e) =>
                               handleUpdateLine(line.lineId, 'unitCostUSD', parseFloat(e.target.value) || 0)
                             }
-                            className="w-20 bg-white border border-[#64748b] px-2 py-1 text-right font-mono text-slate-900 rounded-xs"
+                            className="w-20 bg-white border border-[#64748b] px-1.5 py-1 text-right font-mono text-slate-900 rounded-xs"
                           />
                           <span className="text-slate-600 font-mono">$</span>
                         </div>
+                        <div className="text-[10px] font-mono text-slate-500 mt-0.5">
+                          Base ${splitIncludedIva(line.unitCostUSD).base.toFixed(2)} · IVA ${splitIncludedIva(line.unitCostUSD).iva.toFixed(2)}
+                        </div>
                       </td>
-                      <td className="py-2 px-2.5 border-r border-[#e5e7eb] text-right font-mono font-bold text-slate-900">
-                        ${rowTotal.toFixed(2)}
+                      <td className="py-1.5 px-2.5 border-r border-[#e5e7eb] text-right">
+                        <div className="inline-flex items-center gap-1">
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            disabled={purchaseStatus === 'cerrada'}
+                            value={line.salePriceUSD}
+                            onChange={(e) =>
+                              handleUpdateLine(line.lineId, 'salePriceUSD', parseFloat(e.target.value) || 0)
+                            }
+                            title="Precio de Venta Final con IVA incluido (se desglosa 16%, no se suma)"
+                            className="w-20 bg-white border border-[#15803d] px-1.5 py-1 text-right font-mono font-bold text-[#15803d] rounded-xs"
+                          />
+                          <span className="text-[#15803d] font-mono font-bold">$</span>
+                        </div>
+                        <div className="text-[10px] font-mono text-slate-500 mt-0.5">
+                          Base ${pvpSplit.base.toFixed(2)} + IVA ${pvpSplit.iva.toFixed(2)}
+                        </div>
+                      </td>
+                      <td className="py-2 px-2.5 border-r border-[#e5e7eb] text-right font-mono">
+                        <div className="font-bold text-slate-900">${rowTotal.toFixed(2)}</div>
+                        <div className="text-[10px] text-slate-500">
+                          Base ${rowSplit.base.toFixed(2)} · IVA ${rowSplit.iva.toFixed(2)}
+                        </div>
                       </td>
                       <td className="py-2 px-2.5 border-r border-[#e5e7eb] text-center">
                         {getStockBadge(line.product)}
                       </td>
                       <td className="py-2 px-2.5 text-center whitespace-nowrap">
                         <div className="inline-flex items-center gap-1">
-                          {line.product.isONT && (
+                          {(line.product.isONT || line.serials.length > 0) && (
                             <button
                               type="button"
                               onClick={() => handleOpenSerialEditor(line)}
-                              className="tpv-btn-bevel px-1.5 py-0.5 text-[10px] font-mono font-bold text-[#0b3c75] cursor-pointer"
-                              title="Cargar Seriales S/N y MAC"
+                              className={`tpv-btn-bevel px-1.5 py-0.5 text-[10px] font-mono font-bold cursor-pointer ${
+                                line.serials.length >= line.purchaseUnits
+                                  ? 'text-[#15803d]'
+                                  : 'text-[#0b3c75]'
+                              }`}
+                              title="Cargar Seriales S/N y Direcciones MAC"
                             >
-                              S/N ({line.serials.length})
+                              {`S/N (${line.serials.length}/${line.purchaseUnits})`}
+                            </button>
+                          )}
+                          {line.product.isONT && line.serials.length === 0 && purchaseStatus !== 'cerrada' && (
+                            <button
+                              type="button"
+                              onClick={() => handleDisableProductSerials(line)}
+                              className="tpv-btn-bevel px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 hover:text-[#b91c1c] cursor-pointer"
+                              title="Este producto no tiene Serial ni MAC: desactivar pedido de seriales"
+                            >
+                              Sin S/N
                             </button>
                           )}
                           {purchaseStatus !== 'cerrada' && (
@@ -1622,16 +1935,20 @@ export const MerchandiseView: React.FC = () => {
           <button
             type="button"
             onClick={handleClosePurchase}
-            disabled={purchaseStatus === 'cerrada'}
+            disabled={purchaseStatus === 'cerrada' || isClosingPurchase}
             className={`tpv-btn-primary px-3.5 py-1.5 flex items-center gap-1.5 font-bold ${
-              purchaseStatus === 'cerrada'
+              purchaseStatus === 'cerrada' || isClosingPurchase
                 ? 'opacity-60 cursor-not-allowed'
                 : 'cursor-pointer'
             }`}
           >
             <Check className="w-3.5 h-3.5" />
             <span>
-              {purchaseStatus === 'cerrada' ? 'Compra Cerrada' : 'Cerrar y Guardar Compra'}
+              {purchaseStatus === 'cerrada'
+                ? 'Compra Cerrada'
+                : isClosingPurchase
+                ? 'Guardando Seriales y Stock...'
+                : 'Cerrar y Guardar Compra'}
             </span>
           </button>
 
@@ -1660,7 +1977,7 @@ export const MerchandiseView: React.FC = () => {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
           <div className="bg-[#ece9d8] border-2 border-[#0b3c75] w-full max-w-3xl shadow-2xl overflow-hidden">
             <div className="tpv-titlebar px-3 py-1.5 flex items-center justify-between text-xs font-bold">
-              <span>Seleccionar Artículo del Catálogo - Redsurca S.A.</span>
+              <span>Seleccionar Artículo del Catálogo - Red Suramerica, C.A. (REDSURCA)</span>
               <button
                 type="button"
                 onClick={() => setIsManualPickerOpen(false)}
@@ -1742,46 +2059,227 @@ export const MerchandiseView: React.FC = () => {
         </div>
       )}
 
-      {/* MODAL: CARGAR SERIALES S/N & MAC PARA LÍNEA ONT */}
+      {/* MODAL: CARGAR SERIALES S/N & MAC PARA LÍNEA DE EQUIPO */}
       {editingLine && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="bg-[#ece9d8] border-2 border-[#0b3c75] w-full max-w-xl shadow-2xl overflow-hidden">
+          <div className="bg-[#ece9d8] border-2 border-[#0b3c75] w-full max-w-2xl shadow-2xl overflow-hidden">
             <div className="tpv-titlebar px-3 py-1.5 flex items-center justify-between text-xs font-bold">
-              <span>Seriales S/N & MAC — {editingLine.product.name}</span>
+              <span>Seriales S/N & Direcciones MAC — {editingLine.product.name}</span>
               <button
                 type="button"
-                onClick={() => setSerialEditorLineId(null)}
+                onClick={() => {
+                  setSerialEditorLineId(null);
+                  setSerialEditorError(null);
+                }}
                 className="w-5 h-5 bg-[#e0522b] text-white font-bold flex items-center justify-center cursor-pointer"
               >
                 ✕
               </button>
             </div>
             <div className="p-4 space-y-3 text-xs">
-              <p className="text-slate-700">
-                Pega o escanea un equipo por línea en formato <code className="font-mono font-bold">SERIAL, MAC</code>:
-              </p>
-              <textarea
-                rows={6}
-                value={serialEditorText}
-                onChange={(e) => setSerialEditorText(e.target.value)}
-                placeholder={'HWTC4857B201, 74:B5:7E:11:B2:01\nHWTC4857B202, 74:B5:7E:11:B2:02'}
-                className="w-full bg-white border border-[#94a3b8] p-2.5 font-mono text-xs text-slate-900"
-              />
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setSerialEditorLineId(null)}
-                  className="tpv-btn-bevel px-3 py-1.5 font-semibold cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSaveSerialEditor}
-                  className="tpv-btn-primary px-4 py-1.5 font-bold cursor-pointer"
-                >
-                  Guardar Seriales
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-[#94a3b8] px-3 py-2">
+                <div>
+                  <span className="font-bold text-[#0b3c75]">
+                    {serialEditorRows.filter((r) => r.serialNumber.trim().length > 0).length}
+                  </span>{' '}
+                  equipo(s) con Serial registrado
+                  {purchaseStatus === 'cerrada' && (
+                    <span className="ml-2 px-1.5 py-0.5 bg-[#dcfce7] text-[#166534] border border-[#86efac] text-[10px] font-bold">
+                      Compra Cerrada (Solo lectura)
+                    </span>
+                  )}
+                </div>
+                {purchaseStatus !== 'cerrada' && (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setSerialEditorMode('rows')}
+                      className={`px-2.5 py-1 text-[11px] font-bold border cursor-pointer ${
+                        serialEditorMode === 'rows'
+                          ? 'bg-[#0b3c75] text-white border-[#0b3c75]'
+                          : 'bg-[#ece9d8] text-slate-800 border-[#94a3b8]'
+                      }`}
+                    >
+                      Fila por Equipo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSerialEditorText(
+                          serialEditorRows
+                            .filter((r) => r.serialNumber.trim().length > 0 || r.macAddress.trim().length > 0)
+                            .map((r) =>
+                              r.macAddress.trim()
+                                ? `${r.serialNumber.trim().toUpperCase()}, ${r.macAddress.trim().toUpperCase()}`
+                                : r.serialNumber.trim().toUpperCase()
+                            )
+                            .join('\n')
+                        );
+                        setSerialEditorMode('bulk');
+                      }}
+                      className={`px-2.5 py-1 text-[11px] font-bold border cursor-pointer ${
+                        serialEditorMode === 'bulk'
+                          ? 'bg-[#0b3c75] text-white border-[#0b3c75]'
+                          : 'bg-[#ece9d8] text-slate-800 border-[#94a3b8]'
+                      }`}
+                    >
+                      Pegado Masivo
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {serialEditorError && (
+                <div className="p-2 bg-[#fee2e2] border border-[#dc2626] text-[#991b1b] font-bold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{serialEditorError}</span>
+                </div>
+              )}
+
+              {serialEditorMode === 'bulk' ? (
+                <div className="space-y-2">
+                  <p className="text-slate-700">
+                    Pega o escanea un equipo por línea. Puedes separar <strong>Serial</strong> y <strong>MAC</strong> con coma, espacio, punto y coma o tabulador (ej. <code className="font-mono font-bold">HWTC4857B201, 74:B5:7E:11:B2:01</code>):
+                  </p>
+                  <textarea
+                    rows={7}
+                    value={serialEditorText}
+                    onChange={(e) => setSerialEditorText(e.target.value)}
+                    placeholder={'HWTC4857B201, 74:B5:7E:11:B2:01\nHWTC4857B202 74:B5:7E:11:B2:02'}
+                    className="w-full bg-white border border-[#94a3b8] p-2.5 font-mono text-xs text-slate-900"
+                  />
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={handleApplyBulkSerialText}
+                      className="tpv-btn-bevel px-3 py-1 font-bold text-[#0b3c75] cursor-pointer"
+                    >
+                      Cargar a Tabla de Equipos
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <div className="bg-white border border-[#94a3b8] max-h-72 overflow-y-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead className="bg-[#f1f0ea] border-b border-[#cbd5e1] sticky top-0 text-[11px]">
+                        <tr>
+                          <th className="py-1.5 px-2 border-r border-[#cbd5e1] w-10 text-center">#</th>
+                          <th className="py-1.5 px-2.5 border-r border-[#cbd5e1]">Número de Serie (S/N) *</th>
+                          <th className="py-1.5 px-2.5 border-r border-[#cbd5e1]">Dirección MAC (Opcional)</th>
+                          {purchaseStatus !== 'cerrada' && (
+                            <th className="py-1.5 px-2 w-10 text-center"></th>
+                          )}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#e5e7eb]">
+                        {serialEditorRows.map((row, idx) => (
+                          <tr key={idx} className="hover:bg-[#fefce8]">
+                            <td className="py-1 px-2 border-r border-[#e5e7eb] text-center font-mono text-slate-600">
+                              {idx + 1}
+                            </td>
+                            <td className="py-1 px-2 border-r border-[#e5e7eb]">
+                              <input
+                                type="text"
+                                disabled={purchaseStatus === 'cerrada'}
+                                maxLength={64}
+                                value={row.serialNumber}
+                                onChange={(e) => {
+                                  const val = e.target.value.toUpperCase();
+                                  setSerialEditorRows((prev) =>
+                                    prev.map((item, i) => (i === idx ? { ...item, serialNumber: val } : item))
+                                  );
+                                }}
+                                placeholder="Ej. HWTC4857B201"
+                                className="w-full bg-[#fefce8] border border-[#94a3b8] px-2 py-1 font-mono text-xs uppercase text-slate-900"
+                              />
+                            </td>
+                            <td className="py-1 px-2 border-r border-[#e5e7eb]">
+                              <input
+                                type="text"
+                                disabled={purchaseStatus === 'cerrada'}
+                                maxLength={32}
+                                value={row.macAddress}
+                                onChange={(e) => {
+                                  const val = e.target.value.toUpperCase();
+                                  setSerialEditorRows((prev) =>
+                                    prev.map((item, i) => (i === idx ? { ...item, macAddress: val } : item))
+                                  );
+                                }}
+                                placeholder="Ej. 74:B5:7E:11:B2:01"
+                                className="w-full bg-white border border-[#94a3b8] px-2 py-1 font-mono text-xs uppercase text-slate-900"
+                              />
+                            </td>
+                            {purchaseStatus !== 'cerrada' && (
+                              <td className="py-1 px-1 text-center">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setSerialEditorRows((prev) =>
+                                      prev.length > 1
+                                        ? prev.filter((_, i) => i !== idx)
+                                        : [{ serialNumber: '', macAddress: '' }]
+                                    )
+                                  }
+                                  className="text-[#b91c1c] hover:bg-red-50 px-1.5 py-0.5 font-bold cursor-pointer"
+                                  title="Quitar fila"
+                                >
+                                  ✕
+                                </button>
+                              </td>
+                            )}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {purchaseStatus !== 'cerrada' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSerialEditorRows((prev) => [...prev, { serialNumber: '', macAddress: '' }])
+                      }
+                      className="tpv-btn-bevel px-2.5 py-1 text-[11px] font-bold text-[#0b3c75] cursor-pointer"
+                    >
+                      + Agregar otra fila S/N & MAC
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#c8c3b4]">
+                <div>
+                  {purchaseStatus !== 'cerrada' && (
+                    <button
+                      type="button"
+                      onClick={() => handleDisableProductSerials(editingLine)}
+                      className="tpv-btn-bevel px-3 py-1.5 text-[11px] font-bold text-[#991b1b] cursor-pointer"
+                    >
+                      Este producto NO usa Serial ni MAC
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSerialEditorLineId(null);
+                      setSerialEditorError(null);
+                    }}
+                    className="tpv-btn-bevel px-3 py-1.5 font-semibold cursor-pointer"
+                  >
+                    {purchaseStatus === 'cerrada' ? 'Cerrar' : 'Cancelar'}
+                  </button>
+                  {purchaseStatus !== 'cerrada' && (
+                    <button
+                      type="button"
+                      onClick={handleSaveSerialEditor}
+                      className="tpv-btn-primary px-4 py-1.5 font-bold cursor-pointer"
+                    >
+                      Aplicar Seriales y MAC
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           </div>
@@ -1937,9 +2435,19 @@ export const MerchandiseView: React.FC = () => {
                   ))}
                 </tbody>
               </table>
-              <div className="flex justify-between items-center pt-2 font-mono font-bold text-sm">
-                <span>OPERADOR: {currentUser?.name || 'Administrador'}</span>
-                <span>TOTAL COMPRA: ${totalAmountUSD.toFixed(2)} USD</span>
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 pt-2 border-t border-slate-300 font-mono text-xs">
+                <span className="font-bold">OPERADOR: {currentUser?.name || 'Administrador'}</span>
+                <div className="text-right space-y-0.5">
+                  <div className="text-slate-600">
+                    BASE IMPONIBLE (SIN IVA): <strong>${purchaseBaseUSD.toFixed(2)} USD</strong>
+                  </div>
+                  <div className="text-slate-600">
+                    IVA DESGLOSADO (16%): <strong>${purchaseTaxUSD.toFixed(2)} USD</strong>
+                  </div>
+                  <div className="font-black text-sm text-slate-900">
+                    TOTAL COMPRA (IVA INCL.): ${totalAmountUSD.toFixed(2)} USD
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -1951,7 +2459,7 @@ export const MerchandiseView: React.FC = () => {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto">
           <div className="bg-[#ece9d8] border-2 border-[#0b3c75] w-full max-w-2xl shadow-2xl overflow-hidden">
             <div className="tpv-titlebar px-3 py-1.5 flex items-center justify-between text-xs font-bold">
-              <span>Registrar Nuevo Artículo en Catálogo - Redsurca S.A.</span>
+              <span>Registrar Nuevo Artículo en Catálogo - Red Suramerica, C.A. (REDSURCA)</span>
               <button
                 type="button"
                 onClick={() => setIsNewProductModalOpen(false)}
@@ -2000,8 +2508,11 @@ export const MerchandiseView: React.FC = () => {
                     value={category}
                     onChange={(e) => {
                       const c = e.target.value as ProductCategory;
+                      const matched = categories.find((cat) => cat.id === c);
                       setCategory(c);
-                      setIsONT(c === 'ONT_CPE');
+                      if (!isEquipmentCategory(c, matched?.name)) {
+                        setIsONT(false);
+                      }
                     }}
                     className="w-full bg-white border border-[#94a3b8] px-2.5 py-1.5"
                   >
@@ -2023,7 +2534,9 @@ export const MerchandiseView: React.FC = () => {
                             if (newProdCatName.trim().length >= 2) {
                               const created = await addCategory(newProdCatName);
                               setCategory(created.id);
-                              setIsONT(created.id === 'ONT_CPE');
+                              if (!isEquipmentCategory(created.id, created.name)) {
+                                setIsONT(false);
+                              }
                               setIsAddingProdCat(false);
                               setNewProdCatName('');
                             }
@@ -2039,7 +2552,9 @@ export const MerchandiseView: React.FC = () => {
                           if (newProdCatName.trim().length < 2) return;
                           const created = await addCategory(newProdCatName);
                           setCategory(created.id);
-                          setIsONT(created.id === 'ONT_CPE');
+                          if (!isEquipmentCategory(created.id, created.name)) {
+                            setIsONT(false);
+                          }
                           setIsAddingProdCat(false);
                           setNewProdCatName('');
                         }}
@@ -2101,15 +2616,45 @@ export const MerchandiseView: React.FC = () => {
                   </select>
                 </div>
               </div>
-              <div className="p-2.5 bg-white border border-[#94a3b8]">
-                <label className="flex items-center gap-2 font-bold text-[#0b3c75] cursor-pointer">
-                  <input type="checkbox" checked={isONT} onChange={(e) => setIsONT(e.target.checked)} />
-                  <span>Controlar por Número de Serie (S/N) y MAC</span>
-                </label>
+              <div className="p-2.5 bg-white border border-[#94a3b8] space-y-1.5">
+                <div className="font-bold text-[#0b3c75] text-xs">
+                  ¿Este producto tiene Serial (S/N) y MAC?
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsONT(false)}
+                    className={`px-2.5 py-1.5 border text-left text-xs font-bold cursor-pointer flex items-center gap-2 ${
+                      !isONT
+                        ? 'bg-[#dcfce7] border-[#15803d] text-[#166534]'
+                        : 'bg-[#f8fafc] border-[#cbd5e1] text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <input type="radio" checked={!isONT} readOnly className="pointer-events-none" />
+                    <span>No (Sin Serial ni MAC — por cantidad)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsONT(true)}
+                    className={`px-2.5 py-1.5 border text-left text-xs font-bold cursor-pointer flex items-center gap-2 ${
+                      isONT
+                        ? 'bg-[#dbeafe] border-[#0b3c75] text-[#0b3c75]'
+                        : 'bg-[#f8fafc] border-[#cbd5e1] text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <input type="radio" checked={isONT} readOnly className="pointer-events-none" />
+                    <span>Sí (Solicitar Serial S/N y MAC)</span>
+                  </button>
+                </div>
+                <p className="text-[11px] text-slate-600">
+                  {isONT
+                    ? 'Al comprar o dar salida a este equipo se solicitará registrar su Serial (S/N) y MAC.'
+                    : 'No se pedirá Serial (S/N) ni MAC al agregar o cerrar compras de este producto.'}
+                </p>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">Precio Costo ($)</label>
+                  <label className="block font-bold text-slate-700 mb-1">Precio Costo ($ IVA incl.)</label>
                   <input
                     type="number"
                     step="0.01"
@@ -2120,14 +2665,14 @@ export const MerchandiseView: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">PVP Venta ($)</label>
+                  <label className="block font-bold text-slate-700 mb-1">PVP Venta ($ IVA incl.)</label>
                   <input
                     type="number"
                     step="0.01"
                     min="0"
                     value={salePriceUSD}
                     onChange={(e) => setSalePriceUSD(parseFloat(e.target.value) || 0)}
-                    className="w-full bg-white border border-[#94a3b8] px-2.5 py-1.5 font-mono"
+                    className="w-full bg-white border border-[#94a3b8] px-2.5 py-1.5 font-mono font-bold"
                   />
                 </div>
                 <div>
@@ -2148,6 +2693,40 @@ export const MerchandiseView: React.FC = () => {
                     onChange={(e) => setShelfLocation(e.target.value)}
                     className="w-full bg-white border border-[#94a3b8] px-2.5 py-1.5"
                   />
+                </div>
+              </div>
+
+              {/* Desglose automático del IVA (16% incluido en el monto — NO se suma IVA adicional) */}
+              <div className="p-2.5 bg-white border border-[#cbd5e1] rounded-xs grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                <div className="space-y-0.5">
+                  <div className="font-bold text-[#0b3c75]">Desglose Costo (IVA 16% incluido)</div>
+                  <div className="flex justify-between font-mono text-slate-700">
+                    <span>Base Sin IVA:</span>
+                    <strong>${splitIncludedIva(costUnitUSD).base.toFixed(2)}</strong>
+                  </div>
+                  <div className="flex justify-between font-mono text-slate-700">
+                    <span>IVA (16%):</span>
+                    <strong>${splitIncludedIva(costUnitUSD).iva.toFixed(2)}</strong>
+                  </div>
+                  <div className="flex justify-between font-mono text-slate-900 border-t border-slate-200 pt-0.5">
+                    <span>Total Costo:</span>
+                    <strong>${costUnitUSD.toFixed(2)}</strong>
+                  </div>
+                </div>
+                <div className="space-y-0.5 sm:border-l sm:border-slate-200 sm:pl-3">
+                  <div className="font-bold text-[#15803d]">Desglose Precio de Venta (Sin sumar IVA)</div>
+                  <div className="flex justify-between font-mono text-slate-700">
+                    <span>Base Sin IVA:</span>
+                    <strong>${splitIncludedIva(salePriceUSD).base.toFixed(2)}</strong>
+                  </div>
+                  <div className="flex justify-between font-mono text-slate-700">
+                    <span>IVA Desglosado (16%):</span>
+                    <strong>${splitIncludedIva(salePriceUSD).iva.toFixed(2)}</strong>
+                  </div>
+                  <div className="flex justify-between font-mono text-[#15803d] border-t border-slate-200 pt-0.5 font-bold">
+                    <span>Precio de Venta Final:</span>
+                    <span>${salePriceUSD.toFixed(2)}</span>
+                  </div>
                 </div>
               </div>
               {autoAddProductOnCreate && selectedSupplier ? (
@@ -2477,6 +3056,8 @@ export const MerchandiseView: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

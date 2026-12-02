@@ -1,5 +1,6 @@
 import React from 'react';
 import { Minus, Square, X } from 'lucide-react';
+import { useInventory } from '../context/InventoryContext';
 
 interface ErpWindowHeaderProps {
   title?: string;
@@ -45,6 +46,7 @@ export const ErpWindowHeader: React.FC<ErpWindowHeaderProps> = ({
   onMaximize,
   children,
 }) => {
+  const { uiMode } = useInventory();
   const displayTitle = title || windowTitle || 'Módulo del Sistema';
   const banner = docBanner || (statusBanner ? {
     type: statusBanner.docType,
@@ -57,6 +59,59 @@ export const ErpWindowHeader: React.FC<ErpWindowHeaderProps> = ({
     date: documentBanner.fecha,
     station: documentBanner.estacion,
   } : undefined);
+
+  if (uiMode === 'modern') {
+    return (
+      <div className="bg-[#2b2e3b] border border-[#363a4b] rounded-[18px] px-4 py-3.5 mb-3 select-none">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            {icon && (
+              <span className="w-9 h-9 rounded-xl bg-[#636be8]/20 border border-[#636be8]/40 text-[#a9b0f7] flex items-center justify-center shrink-0">
+                {icon}
+              </span>
+            )}
+            <div className="min-w-0">
+              <h1 className="text-[15px] sm:text-[16px] font-bold text-white tracking-tight truncate">
+                {displayTitle}
+              </h1>
+              {subtitle && (
+                <p className="text-[12px] text-[#8d95ae] truncate mt-0.5">{subtitle}</p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 flex-wrap">
+            {banner && (
+              <div className="flex items-center gap-2.5 flex-wrap text-[11px] font-mono bg-[#222531] border border-[#3a3f52] rounded-xl px-3 py-1.5 text-[#cbd5e1]">
+                {banner.type && (
+                  <span>
+                    <span className="text-[#8d95ae]">TIPO:</span>{' '}
+                    <strong className="text-white">{banner.type}</strong>
+                  </span>
+                )}
+                {banner.controlNo && (
+                  <span>
+                    <span className="text-[#8d95ae]">CONTROL:</span>{' '}
+                    <strong className="text-[#a9b0f7]">{banner.controlNo}</strong>
+                  </span>
+                )}
+                {banner.date && (
+                  <span>
+                    <span className="text-[#8d95ae]">FECHA:</span>{' '}
+                    <strong className="text-white">{banner.date}</strong>
+                  </span>
+                )}
+                {banner.station && (
+                  <span className="text-[#8cd965] font-semibold">{banner.station}</span>
+                )}
+              </div>
+            )}
+            {children && <div className="flex items-center gap-2">{children}</div>}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="border border-[#004d80] rounded-t-lg overflow-hidden shadow-sm bg-white select-none">

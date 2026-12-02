@@ -40,6 +40,7 @@ import {
   SplitPayment,
 } from '../types/inventory';
 import { matchesSearchQuery } from '../utils/searchMatch';
+import { ClientesView } from './ClientesView';
 import { WarrantyReplacementPanel } from './WarrantyReplacementPanel';
 
 export const SalesView: React.FC = () => {
@@ -59,10 +60,13 @@ export const SalesView: React.FC = () => {
     categories,
     addCategory,
     getCategoryName,
+    activeTab,
+    globalSearchQuery,
+    globalSearchIntent,
   } = useInventory();
 
-  // Sub-tab: TPV Mostrador vs Historial (Libro de Ventas) vs Reemplazos / Devoluciones
-  const [activeSubTab, setActiveSubTab] = useState<'pos' | 'history' | 'replacements'>('pos');
+  // Sub-tab: TPV Mostrador vs Clientes vs Historial (Libro de Ventas) vs Reemplazos / Devoluciones
+  const [activeSubTab, setActiveSubTab] = useState<'pos' | 'clientes' | 'history' | 'replacements'>('pos');
   const [preselectedInvoiceForReturn, setPreselectedInvoiceForReturn] = useState<string | null>(null);
   const [isAddingSalesCat, setIsAddingSalesCat] = useState(false);
   const [newSalesCatName, setNewSalesCatName] = useState('');
@@ -214,7 +218,7 @@ export const SalesView: React.FC = () => {
     });
   }, [knownCustomers, customerLookupQuery]);
 
-  // Cart & Tax Calculations (16% IVA)
+  // Cart & Tax Calculations (Desglose de 16% IVA incluido en el PVP — NO se suma IVA encima)
 
   const grossSubtotalUSD = useMemo(() => {
     return Number(
@@ -236,18 +240,22 @@ export const SalesView: React.FC = () => {
     );
   }, [cartItems, itemDiscounts]);
 
-  const subtotalUSD = useMemo(() => {
+  const taxRate = 0.16;
+
+  // El total a cobrar es el PVP menos descuento (IVA 16% YA INCLUIDO, sin sumar encima)
+  const totalUSD = useMemo(() => {
     return Number(Math.max(0, grossSubtotalUSD - totalDiscountUSD).toFixed(2));
   }, [grossSubtotalUSD, totalDiscountUSD]);
 
-  const taxRate = 0.16;
-  const taxUSD = useMemo(() => {
-    return Number((subtotalUSD * taxRate).toFixed(2));
-  }, [subtotalUSD]);
+  // Base Imponible (Sin IVA) = Total / 1.16
+  const subtotalUSD = useMemo(() => {
+    return Number((totalUSD / (1 + taxRate)).toFixed(2));
+  }, [totalUSD]);
 
-  const totalUSD = useMemo(() => {
-    return Number((subtotalUSD + taxUSD).toFixed(2));
-  }, [subtotalUSD, taxUSD]);
+  // IVA Desglosado (16%) = Total - Base Imponible
+  const taxUSD = useMemo(() => {
+    return Number((totalUSD - subtotalUSD).toFixed(2));
+  }, [totalUSD, subtotalUSD]);
 
   const subtotalBs = useMemo(() => {
     return Number((subtotalUSD * effectiveBcvRate).toFixed(2));
@@ -317,6 +325,59 @@ export const SalesView: React.FC = () => {
         getCategoryName(p.category).toLowerCase().includes(term)
     );
   }, [products, merchSearch, categories]);
+
+  // Sincronizar búsqueda global desde la barra superior del shell
+  useEffect(() => {
+    if (activeTab !== 'ventas') return;
+    if (globalSearchIntent?.customerId) {
+      const target = customers.find((c) => c.id === globalSearchIntent.customerId);
+      if (target) {
+        setActiveSubTab('pos');
+        setCustomer({
+          idDoc: target.idDoc,
+          name: target.name,
+          phone: target.phone || '',
+          email: target.email || '',
+          address: target.address || '',
+        });
+        setIsCustomerConfirmed(true);
+        setCustomerLookupQuery(target.idDoc);
+        setIsCustomerDropdownOpen(false);
+        setNotFoundCustomerQuery(null);
+        setCustomerStepNotice(null);
+        return;
+      }
+    }
+    if (globalSearchIntent?.productId) {
+      const prod = products.find((p) => p.id === globalSearchIntent.productId);
+      if (prod) {
+        setActiveSubTab('pos');
+        setMerchSearch(prod.sku || prod.name);
+        if (isCustomerConfirmed) {
+          setIsMerchDropdownOpen(true);
+        } else {
+          setCustomerStepNotice(
+            `Producto "${prod.name}" ubicado. Seleccione primero el cliente en el Paso 1 para facturarlo.`
+          );
+          setIsCustomerDropdownOpen(true);
+        }
+        return;
+      }
+    }
+    if (globalSearchQuery.trim()) {
+      if (activeSubTab === 'history') {
+        setHistorySearch(globalSearchQuery);
+      } else if (activeSubTab === 'pos') {
+        if (!isCustomerConfirmed) {
+          setCustomerLookupQuery(globalSearchQuery);
+          setIsCustomerDropdownOpen(true);
+        } else {
+          setMerchSearch(globalSearchQuery);
+          setIsMerchDropdownOpen(true);
+        }
+      }
+    }
+  }, [activeTab, globalSearchQuery, globalSearchIntent]);
 
   // Close autocomplete dropdowns on outside click
   useEffect(() => {
@@ -522,7 +583,7 @@ export const SalesView: React.FC = () => {
     if (mode === 'edit') {
       setCustomerForm({
         idDoc: customer.idDoc,
-        name: customer.name,
+        name: (customer.name || '').toUpperCase(),
         phone: customer.phone || '',
         email: customer.email || '',
         address: customer.address || '',
@@ -533,7 +594,7 @@ export const SalesView: React.FC = () => {
         /^[VEJGPvejgpc]-?\d+/i.test(q) || /^\d{5,12}$/.test(q);
       setCustomerForm({
         idDoc: looksLikeDoc ? q.toUpperCase() : '',
-        name: looksLikeDoc ? '' : q,
+        name: looksLikeDoc ? '' : q.toUpperCase(),
         phone: '',
         email: '',
         address: '',
@@ -597,7 +658,7 @@ export const SalesView: React.FC = () => {
     setCustomerModalError(null);
 
     const cleanDoc = customerForm.idDoc.trim().toUpperCase();
-    const cleanName = customerForm.name.trim();
+    const cleanName = customerForm.name.trim().toUpperCase();
 
     if (cleanDoc.length < 3) {
       setCustomerModalError('Debe ingresar una Cédula o RIF válida (mínimo 3 caracteres).');
@@ -1085,26 +1146,97 @@ export const SalesView: React.FC = () => {
 
   return (
     <div className="space-y-2.5 text-slate-900">
+      {/* SUB-MÓDULOS DE VENTAS Y FACTURACIÓN: TPV, CLIENTES, HISTORIAL Y REEMPLAZOS */}
+      <div className="tpv-panel rounded-[2px] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 bg-[#f3f3f0]">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('pos')}
+            className={`px-3 py-1.5 rounded-[2px] text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+              activeSubTab === 'pos' ? 'tpv-btn-active' : 'tpv-btn-bevel'
+            }`}
+          >
+            <ShoppingCart className="w-3.5 h-3.5 text-[#155aa1]" />
+            <span>Punto de Venta y Facturación (TPV)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('clientes')}
+            className={`px-3 py-1.5 rounded-[2px] text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+              activeSubTab === 'clientes' ? 'tpv-btn-active' : 'tpv-btn-bevel'
+            }`}
+          >
+            <UserCheck className="w-3.5 h-3.5 text-[#155aa1]" />
+            <span>Clientes ({customers.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('history')}
+            className={`px-3 py-1.5 rounded-[2px] text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+              activeSubTab === 'history' ? 'tpv-btn-active' : 'tpv-btn-bevel'
+            }`}
+          >
+            <History className="w-3.5 h-3.5 text-[#155aa1]" />
+            <span>Historial ({sales.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('replacements')}
+            className={`px-3 py-1.5 rounded-[2px] text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+              activeSubTab === 'replacements' ? 'tpv-btn-active' : 'tpv-btn-bevel'
+            }`}
+          >
+            <RotateCcw className="w-3.5 h-3.5 text-[#b45309]" />
+            <span>Reemplazos ({warrantyReturns.length})</span>
+          </button>
+        </div>
+        <span className="text-[11px] text-slate-600 hidden sm:inline">
+          {activeSubTab === 'pos'
+            ? 'Facture equipos, registre pagos fraccionados y emita comprobantes.'
+            : activeSubTab === 'clientes'
+            ? 'Registre, modifique y administre clientes con sus contratos, IP y MAC.'
+            : activeSubTab === 'history'
+            ? 'Consulte facturas emitidas, reimprima tickets y revise salidas.'
+            : 'Gestione garantías, devoluciones y reemplazos de equipos facturados.'}
+        </span>
+      </div>
+
+      {/* VIEW: DIRECTORIO Y REGISTRO DE CLIENTES */}
+      {activeSubTab === 'clientes' && <ClientesView />}
+
       {/* 1. TOP BAR: VENTA & FACTURACIÓN + PASO 1: IDENTIFICAR / REGISTRAR CLIENTE (solo en TPV) */}
       {activeSubTab === 'pos' && (
-      <div className="bg-[#ece9d8] border border-[#c5c2b4] rounded-[2px] px-3 py-1.5 flex flex-wrap items-center justify-between gap-2.5 relative z-30">
-        <div className="flex items-center gap-2 flex-wrap flex-1 min-w-[280px]">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-[#0f172a] shrink-0">
+      <div className="bg-[#ece9d8] border border-[#c5c2b4] rounded-[2px] px-3 py-2 space-y-2 relative z-40">
+        {/* Fila superior: Título y datos de caja/tienda */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-[#d4d0c2]">
+          <div className="flex items-center gap-1.5 text-xs font-bold text-[#0f172a]">
             <ShoppingCart className="w-4 h-4 text-[#155aa1]" />
             <span>Venta &amp; Facturación</span>
           </div>
 
-          <span className="text-xs font-bold text-[#0f2d6b] ml-1 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <div className="bg-white border border-[#c5c2b4] px-2.5 py-0.5 rounded-[2px] text-slate-700">
+              Caja: <strong className="font-mono text-[#0f172a]">01 Principal</strong>
+            </div>
+            <div className="bg-white border border-[#c5c2b4] px-2.5 py-0.5 rounded-[2px] text-slate-700 hidden sm:block">
+              Tienda: <strong className="text-[#0f172a]">Red Suramerica, C.A. (REDSURCA)</strong>
+            </div>
+          </div>
+        </div>
+
+        {/* Fila dedicada de ancho completo: Paso 1 - Búsqueda de Cliente */}
+        <div className="flex flex-col md:flex-row md:items-center gap-2 w-full">
+          <span className="text-xs font-bold text-[#0f2d6b] shrink-0">
             1. Cliente (C.I. / RIF):
           </span>
 
           {!isCustomerConfirmed ? (
             <div
               ref={customerSearchContainerRef}
-              className="flex items-center gap-1.5 flex-1 min-w-[260px] max-w-2xl relative"
+              className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 flex-1 w-full min-w-0 relative"
             >
-              <div className="relative flex-1">
-                <Search className="absolute left-2 top-1.5 w-3.5 h-3.5 text-slate-600 pointer-events-none" />
+              <div className="relative flex-1 min-w-[220px] w-full">
+                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-600 pointer-events-none" />
                 <input
                   ref={customerSearchInputRef}
                   type="text"
@@ -1168,8 +1300,8 @@ export const SalesView: React.FC = () => {
                       setIsCustomerDropdownOpen(false);
                     }
                   }}
-                  placeholder="Escriba Cédula/RIF (ej. V-14587450) o Nombre y presione <Enter>..."
-                  className="tpv-input-yellow w-full rounded-[2px] pl-7 pr-7 py-1 text-xs font-bold focus:outline-hidden focus:border-[#155aa1]"
+                  placeholder="Escriba Cédula/RIF o Nombre para buscar automáticamente..."
+                  className="tpv-input-yellow w-full rounded-[2px] pl-8 pr-7 py-1.5 text-xs font-bold focus:outline-hidden focus:border-[#155aa1]"
                 />
                 {customerLookupQuery && (
                   <button
@@ -1181,18 +1313,18 @@ export const SalesView: React.FC = () => {
                       setIsCustomerDropdownOpen(false);
                       customerSearchInputRef.current?.focus();
                     }}
-                    className="absolute right-2 top-1 text-slate-500 hover:text-slate-900 text-xs font-bold cursor-pointer"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-900 text-xs font-bold cursor-pointer"
                     title="Limpiar búsqueda"
                   >
                     ✕
                   </button>
                 )}
 
-                {/* Customer Autocomplete Dropdown */}
+                {/* Customer Autocomplete Dropdown (solo aparece al escribir una consulta) */}
                 {isCustomerDropdownOpen && customerLookupQuery.trim().length > 0 && (
-                  <div className="absolute left-0 right-0 top-full mt-0.5 bg-white border-2 border-[#0d427c] rounded-[2px] shadow-xl max-h-64 overflow-y-auto z-50">
+                  <div className="tpv-dropdown-panel absolute left-0 top-full mt-1.5 w-full min-w-[300px] sm:min-w-[520px] max-w-[calc(100vw-2rem)] rounded-lg shadow-2xl max-h-80 overflow-y-auto overflow-x-hidden z-[80]">
                     {matchingCustomers.length === 0 ? (
-                      <div className="p-2.5 text-xs text-slate-600 text-center">
+                      <div className="p-3.5 text-xs text-slate-600 text-center">
                         No se encontró ningún cliente con &ldquo;{customerLookupQuery}&rdquo;.
                       </div>
                     ) : (
@@ -1207,26 +1339,33 @@ export const SalesView: React.FC = () => {
                               e.preventDefault();
                               handleSelectExistingCustomer(c);
                             }}
-                            className={`w-full text-left px-2.5 py-1.5 border-b border-[#e5e2d5] flex items-center justify-between gap-2 text-xs cursor-pointer ${
-                              isHighlighted
-                                ? 'bg-[#fef08a]'
-                                : 'bg-[#fefdf0] hover:bg-[#fef9c3]'
+                            className={`w-full text-left px-3.5 py-2.5 cursor-pointer block ${
+                              isHighlighted ? 'tpv-dropdown-item-active' : 'tpv-dropdown-item'
                             }`}
                           >
-                            <div className="min-w-0">
-                              <span className="font-mono font-bold text-[#0f2d6b] mr-2">
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="font-bold text-[13px] text-slate-900 uppercase truncate min-w-0">
+                                {c.name}
+                              </span>
+                              <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-slate-200 text-slate-900 shrink-0">
                                 {c.idDoc}
                               </span>
-                              <span className="font-semibold text-slate-900">{c.name}</span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-600 mt-1">
+                              <span className="font-mono shrink-0">
+                                Tel: {c.phone || 'Sin telf.'}
+                              </span>
+                              {c.contractNumber && (
+                                <span className="font-mono shrink-0">
+                                  Ctr: {c.contractNumber}
+                                </span>
+                              )}
                               {c.address && (
-                                <span className="block text-[10px] text-slate-500 truncate">
+                                <span className="truncate max-w-full">
                                   {c.address}
                                 </span>
                               )}
                             </div>
-                            <span className="text-[10px] font-mono text-slate-600 shrink-0">
-                              {c.phone || 'Sin telf.'}
-                            </span>
                           </button>
                         );
                       })
@@ -1243,14 +1382,14 @@ export const SalesView: React.FC = () => {
                           setIsCustomerDropdownOpen(false);
                           openCustomerModal('create', customerLookupQuery.trim());
                         }}
-                        className={`w-full text-left px-2.5 py-2 border-t border-[#c5c2b4] flex items-center gap-1.5 text-xs font-bold cursor-pointer ${
+                        className={`w-full text-left px-3.5 py-2.5 flex items-center gap-2 text-xs font-bold cursor-pointer ${
                           highlightedCustomerIdx === matchingCustomers.length
-                            ? 'bg-[#dbeafe] text-[#0f2d6b]'
+                            ? 'tpv-dropdown-item-active text-[#0f2d6b]'
                             : 'bg-[#eff6ff] text-[#155aa1] hover:bg-[#dbeafe]'
                         }`}
                       >
                         <UserPlus className="w-3.5 h-3.5 shrink-0" />
-                        <span>
+                        <span className="truncate">
                           Registrar nuevo cliente: &ldquo;{customerLookupQuery.trim()}&rdquo;
                         </span>
                       </button>
@@ -1259,88 +1398,63 @@ export const SalesView: React.FC = () => {
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => handleLookupCustomerSubmit()}
-                className="tpv-btn-primary px-2.5 py-1 text-[11px] font-bold rounded-[2px] flex items-center gap-1 cursor-pointer shrink-0"
-              >
-                <Search className="w-3 h-3" />
-                <span>Buscar</span>
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleLookupCustomerSubmit()}
+                  className="tpv-btn-primary px-3 py-1.5 text-xs font-bold rounded-[2px] flex items-center gap-1 cursor-pointer shrink-0"
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  <span>Buscar</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => openCustomerModal('create', customerLookupQuery.trim())}
-                className="tpv-btn-bevel px-2 py-1 text-[11px] font-bold text-[#155aa1] rounded-[2px] flex items-center gap-1 cursor-pointer shrink-0"
-                title="Registrar un nuevo cliente manualmente"
-              >
-                <UserPlus className="w-3 h-3" />
-                <span className="hidden sm:inline">Registrar</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => openCustomerModal('create', customerLookupQuery.trim())}
+                  className="tpv-btn-bevel px-2.5 py-1.5 text-xs font-bold text-[#155aa1] rounded-[2px] flex items-center gap-1 cursor-pointer shrink-0"
+                  title="Registrar un nuevo cliente manualmente"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Registrar</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={handleSelectWalkInCustomer}
-                className="tpv-btn-bevel px-2 py-1 text-[11px] font-semibold text-slate-700 rounded-[2px] cursor-pointer shrink-0"
-                title="Venta rápida sin datos fiscales (Consumidor Final)"
-              >
-                Mostrador
-              </button>
+                <button
+                  type="button"
+                  onClick={handleSelectWalkInCustomer}
+                  className="tpv-btn-bevel px-2.5 py-1.5 text-xs font-semibold text-slate-700 rounded-[2px] cursor-pointer shrink-0"
+                  title="Venta rápida sin datos fiscales (Consumidor Final)"
+                >
+                  Mostrador
+                </button>
+              </div>
             </div>
           ) : (
-            <div className="flex items-center gap-2 flex-wrap flex-1">
-              <div className="tpv-input-yellow rounded-[2px] px-2.5 py-1 text-xs font-bold flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap flex-1 min-w-0">
+              <div className="tpv-input-yellow rounded-[2px] px-2.5 py-1.5 text-xs font-bold flex items-center gap-2 min-w-0">
                 <UserCheck className="w-3.5 h-3.5 text-[#15803d] shrink-0" />
-                <span className="font-mono text-[#0f2d6b]">{customer.idDoc}</span>
-                <span className="text-slate-800">— {customer.name}</span>
+                <span className="font-mono text-[#0f2d6b] shrink-0">{customer.idDoc}</span>
+                <span className="text-slate-800 uppercase break-words">— {customer.name}</span>
               </div>
               <button
                 type="button"
                 onClick={() => openCustomerModal('edit')}
-                className="tpv-btn-bevel px-2 py-1 text-[11px] font-semibold rounded-[2px] flex items-center gap-1 cursor-pointer"
+                className="tpv-btn-bevel px-2.5 py-1.5 text-xs font-semibold rounded-[2px] flex items-center gap-1 cursor-pointer shrink-0"
                 title="Editar datos del cliente actual"
               >
-                <Edit3 className="w-3 h-3 text-[#155aa1]" />
+                <Edit3 className="w-3.5 h-3.5 text-[#155aa1]" />
                 <span>Editar Datos</span>
               </button>
               <button
                 type="button"
                 onClick={handleResetCustomerSelection}
-                className="tpv-btn-bevel px-2 py-1 text-[11px] font-bold text-[#0f2d6b] rounded-[2px] flex items-center gap-1 cursor-pointer"
+                className="tpv-btn-bevel px-2.5 py-1.5 text-xs font-bold text-[#0f2d6b] rounded-[2px] flex items-center gap-1 cursor-pointer shrink-0"
                 title="Buscar o seleccionar otro cliente"
               >
-                <User className="w-3 h-3 text-[#155aa1]" />
+                <User className="w-3.5 h-3.5 text-[#155aa1]" />
                 <span>Cambiar Cliente</span>
               </button>
             </div>
           )}
-        </div>
-
-        {/* Right Boxed Badges + History Switch */}
-        <div className="flex items-center gap-1.5 text-[11px] shrink-0">
-          <div className="bg-white border border-[#c5c2b4] px-2.5 py-1 rounded-[2px] text-slate-700">
-            Caja: <strong className="font-mono text-[#0f172a]">01 Principal</strong>
-          </div>
-          <div className="bg-white border border-[#c5c2b4] px-2.5 py-1 rounded-[2px] text-slate-700 hidden sm:block">
-            Tienda: <strong className="text-[#0f172a]">Redsurca S.A.</strong>
-          </div>
-          <button
-            type="button"
-            onClick={() => setActiveSubTab('replacements')}
-            className="tpv-btn-bevel px-2.5 py-1 rounded-[2px] text-[11px] font-bold flex items-center gap-1 cursor-pointer text-[#0f2d6b]"
-            title="Buscar factura para reemplazo o devolución por defecto"
-          >
-            <RotateCcw className="w-3.5 h-3.5 text-[#b45309]" />
-            <span>Reemplazos ({warrantyReturns.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveSubTab('history')}
-            className="tpv-btn-bevel px-2.5 py-1 rounded-[2px] text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-          >
-            <History className="w-3.5 h-3.5 text-[#155aa1]" />
-            <span>Historial ({sales.length})</span>
-          </button>
         </div>
       </div>
       )}
@@ -1546,8 +1660,8 @@ export const SalesView: React.FC = () => {
                   }}
                   placeholder={
                     isCustomerConfirmed
-                      ? 'Escriba código SKU, nombre o marca para búsqueda automática...'
-                      : 'Primero identifique o registre el cliente en el Paso 1 arriba...'
+                      ? 'Escriba SKU, nombre o marca para buscar automáticamente...'
+                      : 'Primero seleccione el cliente en el Paso 1 arriba...'
                   }
                   className="tpv-input-yellow w-full rounded-[2px] pl-8 pr-7 py-1 text-xs font-bold focus:outline-hidden focus:border-[#155aa1]"
                 />
@@ -1566,11 +1680,11 @@ export const SalesView: React.FC = () => {
                   </button>
                 )}
 
-                {/* Automatic Live Results Dropdown */}
+                {/* Automatic Live Results Dropdown (solo aparece al escribir una consulta) */}
                 {isMerchDropdownOpen && merchSearch.trim().length > 0 && (
-                  <div className="absolute left-0 right-0 top-full mt-0.5 bg-white border-2 border-[#0d427c] rounded-[2px] shadow-xl max-h-72 overflow-y-auto z-50">
+                  <div className="tpv-dropdown-panel absolute left-0 top-full mt-1.5 w-full min-w-[300px] sm:min-w-[520px] max-w-[calc(100vw-2rem)] rounded-lg shadow-2xl max-h-80 overflow-y-auto overflow-x-hidden z-[75]">
                     {merchSearchResults.length === 0 ? (
-                      <div className="p-3 text-xs text-slate-500 text-center">
+                      <div className="p-3.5 text-xs text-slate-500 text-center">
                         No hay mercancía que coincida con &ldquo;{merchSearch}&rdquo;.
                       </div>
                     ) : (
@@ -1592,35 +1706,31 @@ export const SalesView: React.FC = () => {
                               setMerchSearch('');
                               handleSelectMerchandise(p, 1, false, true);
                             }}
-                            className={`w-full text-left px-2.5 py-1.5 border-b border-[#e5e2d5] last:border-b-0 flex items-center justify-between gap-2 text-xs cursor-pointer transition-colors ${
-                              noStock
-                                ? isHighlighted
-                                  ? 'bg-[#fee2e2]'
-                                  : 'bg-[#fef2f2] hover:bg-[#fee2e2]'
-                                : isHighlighted
-                                ? 'bg-[#fef08a]'
-                                : 'bg-[#fefdf0] hover:bg-[#fef9c3]'
+                            className={`w-full text-left px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs cursor-pointer ${
+                              isHighlighted ? 'tpv-dropdown-item-active' : 'tpv-dropdown-item'
                             }`}
                           >
                             <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5">
-                                <span className="font-mono font-bold text-[#0f2d6b]">{p.sku}</span>
-                                <span className="font-semibold text-slate-900 truncate">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="font-mono font-bold text-[#0f2d6b] shrink-0">
+                                  {p.sku}
+                                </span>
+                                <span className="font-bold text-slate-900 truncate">
                                   {p.name}
                                 </span>
                               </div>
-                              <div className="text-[10px] text-slate-500">
+                              <div className="text-[11px] text-slate-500 mt-0.5 truncate">
                                 {p.brand} · {p.model}{' '}
                                 {p.isONT ? '· Serializado S/N & MAC' : ''}
                               </div>
                             </div>
 
                             <div className="flex items-center gap-2 shrink-0">
-                              <span className="font-mono font-bold text-[#155aa1]">
+                              <span className="font-mono font-bold text-[13px] text-[#155aa1]">
                                 ${saleUsd.toFixed(2)}
                               </span>
                               <span
-                                className={`px-1.5 py-0.5 rounded-[2px] border font-mono text-[10px] font-bold ${
+                                className={`px-2 py-0.5 rounded border font-mono text-[10px] font-bold ${
                                   noStock
                                     ? 'bg-[#fee2e2] border-[#dc2626] text-[#b91c1c]'
                                     : 'bg-[#dcfce7] border-[#86efac] text-[#15803d]'
@@ -1971,13 +2081,13 @@ export const SalesView: React.FC = () => {
                   </span>
                 </div>
                 <div className="flex justify-between items-center text-slate-700">
-                  <span>Base Imponible:</span>
+                  <span>Base Imponible (Sin IVA):</span>
                   <span className="font-mono font-semibold tabular-nums">
                     ${subtotalUSD.toFixed(2)} USD
                   </span>
                 </div>
                 <div className="flex justify-between items-center text-slate-700">
-                  <span>IVA (16%):</span>
+                  <span>IVA (16% desglosado):</span>
                   <span className="font-mono font-bold text-[#0f172a] tabular-nums">
                     ${taxUSD.toFixed(2)} USD{' '}
                     <span className="text-[10px] text-slate-500">
@@ -1990,7 +2100,7 @@ export const SalesView: React.FC = () => {
               {/* SOLID DEEP NAVY TOTAL BOX WITH GOLD NUMBERS (Exact Screenshot 1) */}
               <div className="tpv-total-navy rounded-[2px] p-3 text-center space-y-1 shadow-xs">
                 <div className="text-[10px] font-bold uppercase tracking-widest text-sky-200">
-                  TOTAL A COBRAR
+                  TOTAL A COBRAR (IVA INCL.)
                 </div>
                 <div className="text-2xl font-black font-mono text-[#facc15] tabular-nums tracking-tight">
                   ${totalUSD.toFixed(2)} USD
@@ -2935,7 +3045,7 @@ export const SalesView: React.FC = () => {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-3 overflow-y-auto">
           <div className="bg-[#ece9d8] border-2 border-[#0d427c] rounded-[2px] w-full max-w-4xl shadow-2xl overflow-hidden">
             <div className="tpv-titlebar px-3 py-1.5 flex items-center justify-between text-xs font-bold">
-              <span>Cuentas por Cobrar &amp; Liquidación de Pagos — Redsurca S.A.</span>
+              <span>Cuentas por Cobrar &amp; Liquidación de Pagos — Red Suramerica, C.A. (REDSURCA)</span>
               <button
                 type="button"
                 onClick={() => setIsPaymentModalOpen(false)}
@@ -2962,8 +3072,10 @@ export const SalesView: React.FC = () => {
                     <input
                       type="text"
                       value={customer.name}
-                      onChange={(e) => setCustomer({ ...customer, name: e.target.value })}
-                      className="tpv-input-yellow px-2 py-0.5 rounded-[2px] flex-1"
+                      onChange={(e) =>
+                        setCustomer({ ...customer, name: e.target.value.toUpperCase() })
+                      }
+                      className="tpv-input-yellow px-2 py-0.5 rounded-[2px] flex-1 uppercase"
                     />
                   </div>
                   <div className="flex items-center gap-2">
@@ -3076,14 +3188,19 @@ export const SalesView: React.FC = () => {
         </div>
       )}
 
-      {/* MODAL: RECIBO / FACTURA IMPRIMIBLE */}
+      {/* MODAL: FACTURA TICKET TÉRMICO 80MM IMPRIMIBLE (ESTRICTAMENTE 2 COPIAS) */}
       {printedSale && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 overflow-y-auto">
-          <div className="bg-white text-slate-900 rounded-[2px] border-2 border-[#0d427c] w-full max-w-md shadow-2xl overflow-hidden print:m-0 print:w-full print:shadow-none">
-            <div className="tpv-titlebar px-3 py-2 flex items-center justify-between print:hidden">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 overflow-y-auto print:static print:inset-auto print:block print:bg-white print:p-0 print:overflow-visible">
+          <div className="bg-[#ece9d8] border-2 border-[#0d427c] rounded-[2px] shadow-2xl max-h-[92vh] flex flex-col overflow-hidden print:border-0 print:shadow-none print:bg-white print:max-h-none print:block print:overflow-visible">
+            <div className="tpv-titlebar px-3 py-2 flex items-center justify-between gap-4 print:hidden">
               <div className="flex items-center gap-2 text-xs font-bold">
-                <Printer className="w-4 h-4" />
-                <span>Recibo Fiscal Emitido — {printedSale.invoiceNumber}</span>
+                <Printer className="w-4 h-4 shrink-0" />
+                <div className="flex flex-col leading-tight">
+                  <span>Factura Ticket 80mm — {printedSale.invoiceNumber}</span>
+                  <span className="text-[10px] text-sky-200 font-normal">
+                    Imprime exactamente 2 copias: Original + Cliente
+                  </span>
+                </div>
               </div>
               <button
                 type="button"
@@ -3091,142 +3208,262 @@ export const SalesView: React.FC = () => {
                   setPrintedSale(null);
                   setActiveSubTab('pos');
                 }}
-                className="w-5 h-4 bg-[#e0522b] hover:bg-[#c83e19] border border-[#962d11] rounded-[1px] flex items-center justify-center text-white cursor-pointer"
+                className="w-5 h-5 bg-[#e0522b] hover:bg-[#c83e19] border border-[#962d11] rounded-[1px] flex items-center justify-center text-white cursor-pointer"
+                title="Cerrar"
               >
                 <X className="w-3 h-3" />
               </button>
             </div>
 
-            <div className="p-6 text-slate-900 text-xs font-mono space-y-4 print:p-2">
-              <div className="text-center space-y-1 border-b border-dashed border-slate-300 pb-3">
-                <h2 className="text-base font-black uppercase">REDSURCA S.A.</h2>
-                <p className="text-[11px] text-slate-600 font-sans">
-                  Telecomunicaciones, Fibra Óptica &amp; Redes
-                </p>
-                <p className="text-[10px] text-slate-500 font-sans">RIF: J-50192834-1</p>
-              </div>
-
-              <div className="text-[11px] space-y-1 border-b border-dashed border-slate-300 pb-3">
-                <div className="flex justify-between">
-                  <span className="text-slate-500">FACTURA N°:</span>
-                  <strong>{printedSale.invoiceNumber}</strong>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">FECHA:</span>
-                  <span>{new Date(printedSale.date).toLocaleString('es-VE')}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">CAJERO:</span>
-                  <span>{printedSale.sellerName}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">TASA BCV:</span>
-                  <span>{printedSale.bcvRate.toFixed(2)} Bs/$</span>
-                </div>
-              </div>
-
-              <div className="text-[11px] space-y-1 border-b border-dashed border-slate-300 pb-3 bg-[#fefdf0] p-2 border border-[#e5e2d5]">
-                <div className="flex justify-between">
-                  <span className="text-slate-500">CLIENTE:</span>
-                  <strong>{printedSale.customer.name}</strong>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">C.I. / RIF:</span>
-                  <span>{printedSale.customer.idDoc}</span>
-                </div>
-                {printedSale.customer.phone && (
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">TELÉFONO:</span>
-                    <span>{printedSale.customer.phone}</span>
-                  </div>
-                )}
-              </div>
-
-              <div className="space-y-2 border-b border-dashed border-slate-300 pb-3">
-                <div className="text-[10px] uppercase font-bold text-slate-600 flex justify-between border-b border-slate-200 pb-1">
-                  <span>Cant. Descripción</span>
-                  <span>Total $</span>
-                </div>
-                {printedSale.items.map((it, idx) => (
-                  <div key={idx} className="space-y-0.5 text-[11px]">
-                    <div className="flex justify-between">
-                      <span className="font-semibold">
-                        {it.quantity}x {it.productName}
-                      </span>
-                      <strong>${it.subtotalUSD.toFixed(2)}</strong>
-                    </div>
-                    {it.selectedSerials && (
-                      <div className="text-[10px] text-slate-600 pl-2">
-                        {it.selectedSerials.map((s, sIdx) => (
-                          <div key={sIdx}>
-                            S/N: {s.serialNumber} | MAC: {s.macAddress}
-                          </div>
-                        ))}
+            <div className="p-3 overflow-y-auto flex justify-center print:p-0 print:block print:overflow-visible">
+              {/* LOTE DE IMPRESIÓN 80MM: EXACTAMENTE 2 COPIAS (1. ORIGINAL, 2. CLIENTE) */}
+              <div className="thermal-ticket-80mm-batch flex flex-col items-center gap-4 print:block print:gap-0">
+                {(
+                  [
+                    {
+                      id: 'original',
+                      copyClass: 'thermal-ticket-80mm-copy-1',
+                      footerLabel: 'ORIGINAL',
+                      screenHint: 'Original',
+                    },
+                    {
+                      id: 'cliente',
+                      copyClass: 'thermal-ticket-80mm-copy-2',
+                      footerLabel: 'CLIENTE',
+                      screenHint: 'Cliente',
+                    },
+                  ] as const
+                ).map((copy, copyIdx) => (
+                  <React.Fragment key={copy.id}>
+                    {copyIdx === 1 && (
+                      <div className="thermal-ticket-80mm-screen-only w-[308px] flex items-center gap-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                        <span className="flex-1 border-t border-dashed border-slate-400" />
+                        <span>✂ Corte · {copy.screenHint}</span>
+                        <span className="flex-1 border-t border-dashed border-slate-400" />
                       </div>
                     )}
-                  </div>
+
+                    <div
+                      className={`thermal-ticket-80mm ${copy.copyClass} bg-white text-[#000000] font-mono font-bold w-[308px] border border-dashed border-black px-3.5 py-3 text-[12px] leading-[1.4] shadow-sm`}
+                    >
+                      <div className="space-y-2 text-[#000000] font-bold">
+                        {/* ENCABEZADO */}
+                        <div className="text-center border-b border-dashed border-black pb-2 space-y-0.5">
+                          <p className="text-[14px] tracking-wide uppercase">
+                            RED SURAMERICA, C.A.
+                          </p>
+                          <p className="text-[11px]">(REDSURCA)</p>
+                          <p className="text-[10px]">RIF: J-50212692-9</p>
+                        </div>
+
+                        {/* DATOS DE LA FACTURA */}
+                        <div className="text-[11px] space-y-0.5 border-b border-dashed border-black pb-2">
+                          <div className="flex justify-between gap-2">
+                            <span>FACTURA N°:</span>
+                            <span>{printedSale.invoiceNumber}</span>
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <span>FECHA:</span>
+                            <span>{new Date(printedSale.date).toLocaleString('es-VE')}</span>
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <span>CAJERO:</span>
+                            <span className="uppercase">{printedSale.sellerName}</span>
+                          </div>
+                        </div>
+
+                        {/* DATOS DEL CLIENTE */}
+                        <div className="text-[11px] space-y-0.5 border-b border-dashed border-black pb-2">
+                          <div>
+                            <span>CLIENTE: </span>
+                            <span className="uppercase break-words">
+                              {printedSale.customer.name}
+                            </span>
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <span>C.I. / RIF:</span>
+                            <span className="uppercase">{printedSale.customer.idDoc}</span>
+                          </div>
+                          {printedSale.customer.phone && (
+                            <div className="flex justify-between gap-2">
+                              <span>TELEFONO:</span>
+                              <span>{printedSale.customer.phone}</span>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* ARTÍCULOS FACTURADOS (SOLO BOLÍVARES) */}
+                        <div className="space-y-1.5 border-b border-dashed border-black pb-2">
+                          <div className="text-[10px] uppercase flex justify-between border-b border-dotted border-black pb-1">
+                            <span>CANT. DESCRIPCION</span>
+                            <span>TOTAL Bs.</span>
+                          </div>
+                          {printedSale.items.map((it, idx) => {
+                            const itemTotalBs = it.subtotalUSD * printedSale.bcvRate;
+                            return (
+                              <div key={idx} className="space-y-0.5 text-[11px]">
+                                <div className="flex justify-between gap-2">
+                                  <span className="uppercase break-words">
+                                    {it.quantity}X {it.productName}
+                                  </span>
+                                  <span className="shrink-0">
+                                    Bs.{' '}
+                                    {itemTotalBs.toLocaleString('es-VE', {
+                                      minimumFractionDigits: 2,
+                                      maximumFractionDigits: 2,
+                                    })}
+                                  </span>
+                                </div>
+                                {it.selectedSerials && it.selectedSerials.length > 0 && (
+                                  <div className="text-[10px] pl-1.5 space-y-0.5">
+                                    {it.selectedSerials.map((s, sIdx) => (
+                                      <div key={sIdx} className="break-all uppercase">
+                                        S/N: {s.serialNumber}
+                                        {s.macAddress ? ` | MAC: ${s.macAddress}` : ''}
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {/* DESGLOSE FISCAL Y TOTALES (SOLO BOLÍVARES) */}
+                        {(() => {
+                          const totalBs = printedSale.totalBs;
+                          const baseBs =
+                            printedSale.taxUSD > 0
+                              ? Math.round(printedSale.subtotalUSD * printedSale.bcvRate * 100) / 100
+                              : totalBs;
+                          const ivaBs =
+                            printedSale.taxUSD > 0
+                              ? Math.max(0, Math.round((totalBs - baseBs) * 100) / 100)
+                              : 0;
+                          return (
+                            <div className="space-y-0.5 border-b border-dashed border-black pb-2 text-[11px]">
+                              <div className="flex justify-between gap-2">
+                                <span>BASE IMPONIBLE:</span>
+                                <span>
+                                  Bs.{' '}
+                                  {baseBs.toLocaleString('es-VE', {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2,
+                                  })}
+                                </span>
+                              </div>
+                              <div className="flex justify-between gap-2">
+                                <span>IVA (16.00%):</span>
+                                <span>
+                                  Bs.{' '}
+                                  {ivaBs.toLocaleString('es-VE', {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2,
+                                  })}
+                                </span>
+                              </div>
+                              <div className="pt-1 border-t border-dotted border-black flex justify-between text-[13px]">
+                                <span>TOTAL FACTURA:</span>
+                                <span>
+                                  Bs.{' '}
+                                  {totalBs.toLocaleString('es-VE', {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2,
+                                  })}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })()}
+
+                        {/* FORMAS DE PAGO (EN BOLÍVARES) */}
+                        <div className="space-y-0.5 border-b border-dashed border-black pb-2 text-[10px]">
+                          <div className="uppercase">FORMAS DE PAGO:</div>
+                          {printedSale.splitPayment.usdCash > 0 && (
+                            <div className="flex justify-between gap-2">
+                              <span>EFECTIVO (DIVISAS):</span>
+                              <span>
+                                Bs.{' '}
+                                {(printedSale.splitPayment.usdCash * printedSale.bcvRate).toLocaleString(
+                                  'es-VE',
+                                  {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2,
+                                  }
+                                )}
+                              </span>
+                            </div>
+                          )}
+                          {printedSale.splitPayment.usdZelle > 0 && (
+                            <div className="flex justify-between gap-2">
+                              <span>ZELLE:</span>
+                              <span>
+                                Bs.{' '}
+                                {(printedSale.splitPayment.usdZelle * printedSale.bcvRate).toLocaleString(
+                                  'es-VE',
+                                  {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2,
+                                  }
+                                )}
+                              </span>
+                            </div>
+                          )}
+                          {printedSale.splitPayment.bsCash > 0 && (
+                            <div className="flex justify-between gap-2">
+                              <span>BOLIVARES EFECTIVO:</span>
+                              <span>
+                                Bs.{' '}
+                                {printedSale.splitPayment.bsCash.toLocaleString('es-VE', {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
+                                })}
+                              </span>
+                            </div>
+                          )}
+                          {printedSale.splitPayment.bsTransfer > 0 && (
+                            <div className="flex justify-between gap-2">
+                              <span>PAGO MOVIL / TRANSF:</span>
+                              <span>
+                                Bs.{' '}
+                                {printedSale.splitPayment.bsTransfer.toLocaleString('es-VE', {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
+                                })}
+                              </span>
+                            </div>
+                          )}
+                          {printedSale.splitPayment.bsPos > 0 && (
+                            <div className="flex justify-between gap-2">
+                              <span>PUNTO DE VENTA POS:</span>
+                              <span>
+                                Bs.{' '}
+                                {printedSale.splitPayment.bsPos.toLocaleString('es-VE', {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
+                                })}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* PIE + DESTINO DE COPIA + REF TASA BCV AL FINAL */}
+                        <div className="text-center space-y-1 pt-0.5">
+                          <p className="text-[11px]">*** GRACIAS POR SU COMPRA ***</p>
+                          <p className="text-[11px] uppercase">{copy.footerLabel}</p>
+                          <p className="text-[11px] pt-1 border-t border-dashed border-black">
+                            REF. TASA BCV:{' '}
+                            {printedSale.bcvRate.toLocaleString('es-VE', {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2,
+                            })}{' '}
+                            Bs.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  </React.Fragment>
                 ))}
-              </div>
-
-              <div className="space-y-1 border-b border-dashed border-slate-300 pb-3">
-                <div className="flex justify-between text-xs">
-                  <span>BASE IMPONIBLE:</span>
-                  <strong>${printedSale.subtotalUSD.toFixed(2)} USD</strong>
-                </div>
-                <div className="flex justify-between text-xs">
-                  <span>IVA (16.00%):</span>
-                  <strong>${printedSale.taxUSD.toFixed(2)} USD</strong>
-                </div>
-                <div className="pt-1.5 border-t border-slate-300 flex justify-between text-sm font-black text-[#0f2d6b]">
-                  <span>TOTAL FACTURA:</span>
-                  <span>${printedSale.totalUSD.toFixed(2)} USD</span>
-                </div>
-                <div className="flex justify-between text-xs font-bold">
-                  <span>TOTAL BOLÍVARES:</span>
-                  <span>
-                    Bs. {printedSale.totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2 })}
-                  </span>
-                </div>
-              </div>
-
-              <div className="space-y-1 text-[10px]">
-                <div className="font-bold uppercase text-slate-700">Formas de Pago:</div>
-                {printedSale.splitPayment.usdCash > 0 && (
-                  <div className="flex justify-between">
-                    <span>Dólares Efectivo:</span>
-                    <strong>${printedSale.splitPayment.usdCash.toFixed(2)} USD</strong>
-                  </div>
-                )}
-                {printedSale.splitPayment.usdZelle > 0 && (
-                  <div className="flex justify-between">
-                    <span>Dólares Zelle:</span>
-                    <strong>${printedSale.splitPayment.usdZelle.toFixed(2)} USD</strong>
-                  </div>
-                )}
-                {printedSale.splitPayment.bsCash > 0 && (
-                  <div className="flex justify-between">
-                    <span>Bolívares Efectivo:</span>
-                    <strong>
-                      Bs. {printedSale.splitPayment.bsCash.toLocaleString('es-VE', { minimumFractionDigits: 2 })}
-                    </strong>
-                  </div>
-                )}
-                {printedSale.splitPayment.bsTransfer > 0 && (
-                  <div className="flex justify-between">
-                    <span>Pago Móvil / Transf:</span>
-                    <strong>
-                      Bs. {printedSale.splitPayment.bsTransfer.toLocaleString('es-VE', { minimumFractionDigits: 2 })}
-                    </strong>
-                  </div>
-                )}
-                {printedSale.splitPayment.bsPos > 0 && (
-                  <div className="flex justify-between">
-                    <span>Punto de Venta POS:</span>
-                    <strong>
-                      Bs. {printedSale.splitPayment.bsPos.toLocaleString('es-VE', { minimumFractionDigits: 2 })}
-                    </strong>
-                  </div>
-                )}
               </div>
             </div>
 
@@ -3247,13 +3484,11 @@ export const SalesView: React.FC = () => {
                 type="button"
                 onClick={() => {
                   window.print();
-                  setPrintedSale(null);
-                  setActiveSubTab('pos');
                 }}
                 className="tpv-btn-primary px-4 py-1.5 rounded-[2px] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5" />
-                <span>Imprimir y Volver</span>
+                <span>Imprimir 2 Copias (80mm)</span>
               </button>
             </div>
           </div>
@@ -3330,9 +3565,11 @@ export const SalesView: React.FC = () => {
                   required
                   autoFocus={Boolean(customerForm.idDoc)}
                   value={customerForm.name}
-                  onChange={(e) => setCustomerForm({ ...customerForm, name: e.target.value })}
-                  placeholder="Ej. Carlos Mendoza / Inversiones Red C.A."
-                  className="tpv-input-yellow w-full rounded-[2px] px-2.5 py-1.5 text-xs font-semibold focus:outline-hidden focus:border-[#155aa1]"
+                  onChange={(e) =>
+                    setCustomerForm({ ...customerForm, name: e.target.value.toUpperCase() })
+                  }
+                  placeholder="EJ. CARLOS MENDOZA / INVERSIONES RED C.A."
+                  className="tpv-input-yellow w-full rounded-[2px] px-2.5 py-1.5 text-xs font-semibold uppercase focus:outline-hidden focus:border-[#155aa1]"
                 />
               </div>
 

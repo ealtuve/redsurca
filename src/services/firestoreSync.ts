@@ -2,9 +2,11 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDocFromServer,
   getDocs,
   onSnapshot,
   setDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import {
@@ -12,12 +14,16 @@ import {
   CustomerRecord,
   DailyCashRecord,
   DefectCategoryInfo,
+  InstallationOrder,
+  InternetPayment,
+  InternetPlan,
   Movement,
   ONTUnit,
   OperatorUser,
   Product,
   SaleInvoice,
   Supplier,
+  Technician,
   WarrantyReturn,
 } from '../types/inventory';
 
@@ -121,10 +127,7 @@ export async function fetchProductsFromCloud(): Promise<Product[] | null> {
   const path = 'products';
   try {
     const snapshot = await getDocs(collection(db, 'products'));
-    if (!snapshot.empty) {
-      return snapshot.docs.map((docSnap) => docSnap.data() as Product);
-    }
-    return null;
+    return snapshot.docs.map((docSnap) => docSnap.data() as Product);
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
     return null;
@@ -163,8 +166,67 @@ export async function saveONTUnitToCloud(unit: ONTUnit): Promise<void> {
 }
 
 export async function saveONTUnitsBatchToCloud(units: ONTUnit[]): Promise<void> {
-  for (const unit of units) {
-    await saveONTUnitToCloud(unit);
+  if (units.length === 0) return;
+  const CHUNK_SIZE = 450;
+  try {
+    for (let i = 0; i < units.length; i += CHUNK_SIZE) {
+      const chunk = units.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const unit of chunk) {
+        const cleanData = sanitizeForFirestore(unit);
+        batch.set(doc(db, 'ontUnits', unit.id), cleanData);
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'ontUnits/batch');
+    throw error;
+  }
+}
+
+export async function savePurchaseEntryAtomicallyToCloud(params: {
+  ontUnits?: ONTUnit[];
+  movement: Movement;
+  updatedProduct?: Product;
+}): Promise<void> {
+  const { ontUnits = [], movement, updatedProduct } = params;
+  const operations: Array<{ col: string; id: string; data: unknown }> = [];
+
+  for (const unit of ontUnits) {
+    operations.push({
+      col: 'ontUnits',
+      id: unit.id,
+      data: sanitizeForFirestore(unit),
+    });
+  }
+
+  operations.push({
+    col: 'movements',
+    id: movement.id,
+    data: sanitizeForFirestore(movement),
+  });
+
+  if (updatedProduct) {
+    operations.push({
+      col: 'products',
+      id: updatedProduct.id,
+      data: sanitizeForFirestore(updatedProduct),
+    });
+  }
+
+  const CHUNK_SIZE = 450;
+  try {
+    for (let i = 0; i < operations.length; i += CHUNK_SIZE) {
+      const chunk = operations.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const op of chunk) {
+        batch.set(doc(db, op.col, op.id), op.data as Record<string, unknown>);
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `purchaseEntry/${movement.id}`);
+    throw error;
   }
 }
 
@@ -174,6 +236,147 @@ export async function deleteONTUnitFromCloud(unitId: string): Promise<void> {
     await deleteDoc(doc(db, 'ontUnits', unitId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+    throw error;
+  }
+}
+
+async function deleteONTIdsBatch(unitIds: string[]): Promise<number> {
+  if (unitIds.length === 0) return 0;
+  const CHUNK_SIZE = 450;
+  for (let i = 0; i < unitIds.length; i += CHUNK_SIZE) {
+    const chunk = unitIds.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const id of chunk) {
+      batch.delete(doc(db, 'ontUnits', id));
+    }
+    await batch.commit();
+  }
+  return unitIds.length;
+}
+
+async function deleteMovementIdsBatch(movementIds: string[]): Promise<number> {
+  if (movementIds.length === 0) return 0;
+  const CHUNK_SIZE = 450;
+  for (let i = 0; i < movementIds.length; i += CHUNK_SIZE) {
+    const chunk = movementIds.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const id of chunk) {
+      batch.delete(doc(db, 'movements', id));
+    }
+    await batch.commit();
+  }
+  return movementIds.length;
+}
+
+export async function deleteAllONTUnitsAndResetStockInCloud(
+  knownUnits: ONTUnit[],
+  updatedProducts: Product[]
+): Promise<{ deletedUnits: number; deletedMovementIds: string[] }> {
+  try {
+    const [cloudSnap, movSnap] = await Promise.all([
+      getDocs(collection(db, 'ontUnits')),
+      getDocs(collection(db, 'movements')),
+    ]);
+
+    const unitIds = new Set<string>(knownUnits.map((u) => u.id));
+    cloudSnap.forEach((docSnap) => {
+      unitIds.add(docSnap.id);
+    });
+
+    const movIdsToDelete: string[] = [];
+    movSnap.forEach((docSnap) => {
+      const m = docSnap.data() as Partial<Movement>;
+      if (
+        m.type === 'ENTRADA' &&
+        (m.isONT || (Array.isArray(m.selectedSerials) && m.selectedSerials.length > 0))
+      ) {
+        movIdsToDelete.push(docSnap.id);
+      }
+    });
+
+    const deletedUnits = await deleteONTIdsBatch(Array.from(unitIds));
+    await deleteMovementIdsBatch(movIdsToDelete);
+
+    for (const prod of updatedProducts) {
+      try {
+        await setDoc(doc(db, 'products', prod.id), sanitizeForFirestore(prod));
+      } catch (prodErr) {
+        handleFirestoreError(prodErr, OperationType.WRITE, `products/${prod.id}`);
+      }
+    }
+
+    return { deletedUnits, deletedMovementIds: movIdsToDelete };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, 'ontUnits/clearAll');
+    throw error;
+  }
+}
+
+export async function deleteProductONTUnitsAndResetStockInCloud(
+  productId: string,
+  knownUnits: ONTUnit[],
+  updatedProduct?: Product
+): Promise<{ deletedUnits: number; deletedMovementIds: string[] }> {
+  try {
+    const [cloudSnap, movSnap] = await Promise.all([
+      getDocs(collection(db, 'ontUnits')),
+      getDocs(collection(db, 'movements')),
+    ]);
+
+    const unitIds = new Set<string>(
+      knownUnits.filter((u) => u.productId === productId).map((u) => u.id)
+    );
+    cloudSnap.forEach((docSnap) => {
+      const data = docSnap.data() as Partial<ONTUnit>;
+      if (data.productId === productId) {
+        unitIds.add(docSnap.id);
+      }
+    });
+
+    const movIdsToDelete: string[] = [];
+    movSnap.forEach((docSnap) => {
+      const m = docSnap.data() as Partial<Movement>;
+      if (m.type === 'ENTRADA' && m.productId === productId) {
+        movIdsToDelete.push(docSnap.id);
+      }
+    });
+
+    const deletedUnits = await deleteONTIdsBatch(Array.from(unitIds));
+    await deleteMovementIdsBatch(movIdsToDelete);
+
+    if (updatedProduct) {
+      try {
+        await setDoc(
+          doc(db, 'products', updatedProduct.id),
+          sanitizeForFirestore(updatedProduct)
+        );
+      } catch (prodErr) {
+        handleFirestoreError(prodErr, OperationType.WRITE, `products/${updatedProduct.id}`);
+      }
+    }
+
+    return { deletedUnits, deletedMovementIds: movIdsToDelete };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `ontUnits/product/${productId}`);
+    throw error;
+  }
+}
+
+export async function deleteSupplierMovementsFromCloud(supplierId: string): Promise<string[]> {
+  try {
+    const movSnap = await getDocs(collection(db, 'movements'));
+    const movIdsToDelete: string[] = [];
+    movSnap.forEach((docSnap) => {
+      const m = docSnap.data() as Partial<Movement>;
+      if (m.supplierId === supplierId) {
+        movIdsToDelete.push(docSnap.id);
+      }
+    });
+    await deleteMovementIdsBatch(movIdsToDelete);
+    return movIdsToDelete;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `movements/supplier/${supplierId}`);
+    throw error;
   }
 }
 
@@ -181,10 +384,7 @@ export async function fetchONTUnitsFromCloud(): Promise<ONTUnit[] | null> {
   const path = 'ontUnits';
   try {
     const snapshot = await getDocs(collection(db, 'ontUnits'));
-    if (!snapshot.empty) {
-      return snapshot.docs.map((docSnap) => docSnap.data() as ONTUnit);
-    }
-    return null;
+    return snapshot.docs.map((docSnap) => docSnap.data() as ONTUnit);
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
     return null;
@@ -235,14 +435,10 @@ export async function fetchMovementsFromCloud(): Promise<Movement[] | null> {
   const path = 'movements';
   try {
     const snapshot = await getDocs(collection(db, 'movements'));
-    if (!snapshot.empty) {
-      const movs = snapshot.docs.map((docSnap) => docSnap.data() as Movement);
-      // Sort newest first
-      return movs.sort(
-        (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
-      );
-    }
-    return null;
+    const movs = snapshot.docs.map((docSnap) => docSnap.data() as Movement);
+    return movs.sort(
+      (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
     return null;
@@ -296,10 +492,7 @@ export async function fetchSuppliersFromCloud(): Promise<Supplier[] | null> {
   const path = 'suppliers';
   try {
     const snapshot = await getDocs(collection(db, 'suppliers'));
-    if (!snapshot.empty) {
-      return snapshot.docs.map((docSnap) => docSnap.data() as Supplier);
-    }
-    return null;
+    return snapshot.docs.map((docSnap) => docSnap.data() as Supplier);
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
     return null;
@@ -338,6 +531,7 @@ export async function saveDailyCashToCloud(record: DailyCashRecord): Promise<voi
     await setDoc(doc(db, 'dailyCash', recordId), cleanData);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+    throw error;
   }
 }
 
@@ -345,10 +539,8 @@ export async function fetchDailyCashFromCloud(): Promise<DailyCashRecord[] | nul
   const path = 'dailyCash';
   try {
     const snapshot = await getDocs(collection(db, 'dailyCash'));
-    if (!snapshot.empty) {
-      return snapshot.docs.map((docSnap) => docSnap.data() as DailyCashRecord);
-    }
-    return null;
+    const items = snapshot.docs.map((docSnap) => docSnap.data() as DailyCashRecord);
+    return items.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
     return null;
@@ -363,7 +555,8 @@ export function subscribeToDailyCash(
     collection(db, 'dailyCash'),
     (snapshot) => {
       const items = snapshot.docs.map((docSnap) => docSnap.data() as DailyCashRecord);
-      onUpdate(items);
+      const sorted = items.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+      onUpdate(sorted);
     },
     (err) => {
       handleFirestoreError(err, OperationType.GET, 'dailyCash');
@@ -399,10 +592,7 @@ export async function fetchOperatorsFromCloud(): Promise<OperatorUser[] | null> 
   const path = 'users';
   try {
     const snapshot = await getDocs(collection(db, 'users'));
-    if (!snapshot.empty) {
-      return snapshot.docs.map((docSnap) => docSnap.data() as OperatorUser);
-    }
-    return null;
+    return snapshot.docs.map((docSnap) => docSnap.data() as OperatorUser);
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
     return null;
@@ -453,14 +643,10 @@ export async function fetchSalesFromCloud(): Promise<SaleInvoice[] | null> {
   const path = 'sales';
   try {
     const snapshot = await getDocs(collection(db, 'sales'));
-    if (!snapshot.empty) {
-      const sales = snapshot.docs.map((docSnap) => docSnap.data() as SaleInvoice);
-      // Sort newest first
-      return sales.sort(
-        (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
-      );
-    }
-    return null;
+    const sales = snapshot.docs.map((docSnap) => docSnap.data() as SaleInvoice);
+    return sales.sort(
+      (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
     return null;
@@ -514,10 +700,7 @@ export async function fetchCustomersFromCloud(): Promise<CustomerRecord[] | null
   const path = 'customers';
   try {
     const snapshot = await getDocs(collection(db, 'customers'));
-    if (!snapshot.empty) {
-      return snapshot.docs.map((docSnap) => docSnap.data() as CustomerRecord);
-    }
-    return null;
+    return snapshot.docs.map((docSnap) => docSnap.data() as CustomerRecord);
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
     return null;
@@ -536,6 +719,234 @@ export function subscribeToCustomers(
     },
     (err) => {
       handleFirestoreError(err, OperationType.GET, 'customers');
+      if (onError) onError(err);
+    }
+  );
+}
+
+// -------------------------------------------------------------
+// PLANES DE INTERNET SUSCRITOS
+// -------------------------------------------------------------
+
+export async function saveInternetPlanToCloud(plan: InternetPlan): Promise<void> {
+  const path = `internetPlans/${plan.id}`;
+  try {
+    const cleanData = sanitizeForFirestore(plan);
+    await setDoc(doc(db, 'internetPlans', plan.id), cleanData);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteInternetPlanFromCloud(planId: string): Promise<void> {
+  const path = `internetPlans/${planId}`;
+  try {
+    await deleteDoc(doc(db, 'internetPlans', planId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchInternetPlansFromCloud(): Promise<InternetPlan[] | null> {
+  const path = 'internetPlans';
+  try {
+    const snapshot = await getDocs(collection(db, 'internetPlans'));
+    return snapshot.docs.map((docSnap) => docSnap.data() as InternetPlan);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+    return null;
+  }
+}
+
+export function subscribeToInternetPlans(
+  onUpdate: (plans: InternetPlan[]) => void,
+  onError?: (error: any) => void
+): () => void {
+  return onSnapshot(
+    collection(db, 'internetPlans'),
+    (snapshot) => {
+      const items = snapshot.docs.map((docSnap) => docSnap.data() as InternetPlan);
+      onUpdate(items);
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.GET, 'internetPlans');
+      if (onError) onError(err);
+    }
+  );
+}
+
+// -------------------------------------------------------------
+// PAGOS Y ABONOS DE CLIENTES DE INTERNET
+// -------------------------------------------------------------
+
+export async function saveInternetPaymentToCloud(payment: InternetPayment): Promise<void> {
+  const path = `internetPayments/${payment.id}`;
+  try {
+    const cleanData = sanitizeForFirestore(payment);
+    await setDoc(doc(db, 'internetPayments', payment.id), cleanData);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteInternetPaymentFromCloud(paymentId: string): Promise<void> {
+  const path = `internetPayments/${paymentId}`;
+  try {
+    await deleteDoc(doc(db, 'internetPayments', paymentId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteInternetPaymentsBatchFromCloud(
+  paymentIds: string[]
+): Promise<number> {
+  if (paymentIds.length === 0) return 0;
+  const CHUNK_SIZE = 450;
+  try {
+    for (let i = 0; i < paymentIds.length; i += CHUNK_SIZE) {
+      const chunk = paymentIds.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const id of chunk) {
+        batch.delete(doc(db, 'internetPayments', id));
+      }
+      await batch.commit();
+    }
+    return paymentIds.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, 'internetPayments/batch');
+    throw error;
+  }
+}
+
+export async function fetchInternetPaymentsFromCloud(): Promise<InternetPayment[] | null> {
+  const path = 'internetPayments';
+  try {
+    const snapshot = await getDocs(collection(db, 'internetPayments'));
+    const items = snapshot.docs.map((docSnap) => docSnap.data() as InternetPayment);
+    return items.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+    return null;
+  }
+}
+
+export function subscribeToInternetPayments(
+  onUpdate: (payments: InternetPayment[]) => void,
+  onError?: (error: any) => void
+): () => void {
+  return onSnapshot(
+    collection(db, 'internetPayments'),
+    (snapshot) => {
+      const items = snapshot.docs.map((docSnap) => docSnap.data() as InternetPayment);
+      onUpdate(items.sort((a, b) => (b.date || '').localeCompare(a.date || '')));
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.GET, 'internetPayments');
+      if (onError) onError(err);
+    }
+  );
+}
+
+// -------------------------------------------------------------
+// ÓRDENES DE INSTALACIÓN TÉCNICA DE EQUIPOS FACTURADOS
+// -------------------------------------------------------------
+
+export async function saveInstallationOrderToCloud(order: InstallationOrder): Promise<void> {
+  const path = `installationOrders/${order.id}`;
+  try {
+    const cleanData = sanitizeForFirestore(order);
+    await setDoc(doc(db, 'installationOrders', order.id), cleanData);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteInstallationOrderFromCloud(orderId: string): Promise<void> {
+  const path = `installationOrders/${orderId}`;
+  try {
+    await deleteDoc(doc(db, 'installationOrders', orderId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchInstallationOrdersFromCloud(): Promise<InstallationOrder[] | null> {
+  const path = 'installationOrders';
+  try {
+    const snapshot = await getDocs(collection(db, 'installationOrders'));
+    const items = snapshot.docs.map((docSnap) => docSnap.data() as InstallationOrder);
+    return items.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+    return null;
+  }
+}
+
+export function subscribeToInstallationOrders(
+  onUpdate: (orders: InstallationOrder[]) => void,
+  onError?: (error: any) => void
+): () => void {
+  return onSnapshot(
+    collection(db, 'installationOrders'),
+    (snapshot) => {
+      const items = snapshot.docs.map((docSnap) => docSnap.data() as InstallationOrder);
+      onUpdate(items.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')));
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.GET, 'installationOrders');
+      if (onError) onError(err);
+    }
+  );
+}
+
+// -------------------------------------------------------------
+// DIRECTORIO DE TÉCNICOS INSTALADORES
+// -------------------------------------------------------------
+
+export async function saveTechnicianToCloud(tech: Technician): Promise<void> {
+  const path = `technicians/${tech.id}`;
+  try {
+    const cleanData = sanitizeForFirestore(tech);
+    await setDoc(doc(db, 'technicians', tech.id), cleanData);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteTechnicianFromCloud(techId: string): Promise<void> {
+  const path = `technicians/${techId}`;
+  try {
+    await deleteDoc(doc(db, 'technicians', techId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchTechniciansFromCloud(): Promise<Technician[] | null> {
+  const path = 'technicians';
+  try {
+    const snapshot = await getDocs(collection(db, 'technicians'));
+    const items = snapshot.docs.map((docSnap) => docSnap.data() as Technician);
+    return items.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+    return null;
+  }
+}
+
+export function subscribeToTechnicians(
+  onUpdate: (techs: Technician[]) => void,
+  onError?: (error: any) => void
+): () => void {
+  return onSnapshot(
+    collection(db, 'technicians'),
+    (snapshot) => {
+      const items = snapshot.docs.map((docSnap) => docSnap.data() as Technician);
+      onUpdate(items.sort((a, b) => (a.name || '').localeCompare(b.name || '')));
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.GET, 'technicians');
       if (onError) onError(err);
     }
   );
@@ -568,13 +979,10 @@ export async function fetchWarrantyReturnsFromCloud(): Promise<WarrantyReturn[] 
   const path = 'warrantyReturns';
   try {
     const snapshot = await getDocs(collection(db, 'warrantyReturns'));
-    if (!snapshot.empty) {
-      const items = snapshot.docs.map((docSnap) => docSnap.data() as WarrantyReturn);
-      return items.sort(
-        (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
-      );
-    }
-    return null;
+    const items = snapshot.docs.map((docSnap) => docSnap.data() as WarrantyReturn);
+    return items.sort(
+      (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
     return null;
@@ -619,10 +1027,7 @@ export async function fetchCategoriesFromCloud(): Promise<CategoryInfo[] | null>
   const path = 'categories';
   try {
     const snapshot = await getDocs(collection(db, 'categories'));
-    if (!snapshot.empty) {
-      return snapshot.docs.map((docSnap) => docSnap.data() as CategoryInfo);
-    }
-    return null;
+    return snapshot.docs.map((docSnap) => docSnap.data() as CategoryInfo);
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
     return null;
@@ -664,10 +1069,7 @@ export async function fetchDefectCategoriesFromCloud(): Promise<DefectCategoryIn
   const path = 'defectCategories';
   try {
     const snapshot = await getDocs(collection(db, 'defectCategories'));
-    if (!snapshot.empty) {
-      return snapshot.docs.map((docSnap) => docSnap.data() as DefectCategoryInfo);
-    }
-    return null;
+    return snapshot.docs.map((docSnap) => docSnap.data() as DefectCategoryInfo);
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
     return null;
@@ -690,3 +1092,299 @@ export function subscribeToDefectCategories(
     }
   );
 }
+
+// -------------------------------------------------------------
+// LIMPIEZA TOTAL DE MÓDULOS EN FIRESTORE (EMPEZAR DESDE CERO)
+// -------------------------------------------------------------
+
+const CLEAN_START_DOC_ID = 'clean_start_20261116_v1';
+let cleanStartInFlight: Promise<boolean> | null = null;
+
+async function deleteCollectionDocs(collectionName: string, keepDocId?: string): Promise<void> {
+  try {
+    const snapshot = await getDocs(collection(db, collectionName));
+    for (const docSnap of snapshot.docs) {
+      if (keepDocId && docSnap.id === keepDocId) continue;
+      await deleteDoc(doc(db, collectionName, docSnap.id));
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, collectionName);
+  }
+}
+
+export async function clearAllCollectionsFromCloud(
+  defaultAdmin: OperatorUser
+): Promise<OperatorUser> {
+  const collectionsToClear = [
+    'products',
+    'ontUnits',
+    'movements',
+    'suppliers',
+    'dailyCash',
+    'sales',
+    'customers',
+    'warrantyReturns',
+    'categories',
+    'defectCategories',
+    'internetPlans',
+    'internetPayments',
+    'installationOrders',
+    'technicians',
+  ];
+
+  await Promise.all(collectionsToClear.map((col) => deleteCollectionDocs(col)));
+
+  // Preserve primary admin account (USR-001) and remove all other operator accounts
+  await deleteCollectionDocs('users', defaultAdmin.id);
+
+  try {
+    const adminSnap = await getDocFromServer(doc(db, 'users', defaultAdmin.id));
+    if (adminSnap.exists()) {
+      return adminSnap.data() as OperatorUser;
+    }
+  } catch {
+    // fallback to saving defaultAdmin
+  }
+
+  await saveOperatorToCloud(defaultAdmin);
+  return defaultAdmin;
+}
+
+/**
+ * Ejecuta una única limpieza total de Firestore en el primer arranque tras esta actualización
+ * para borrar los datos de prueba anteriores y comenzar todos los módulos desde cero.
+ */
+export async function ensureCleanStartResetOnce(
+  defaultAdmin: OperatorUser
+): Promise<{ wiped: boolean; adminUser?: OperatorUser }> {
+  if (cleanStartInFlight) {
+    const wiped = await cleanStartInFlight;
+    return { wiped };
+  }
+
+  let resolvedAdmin: OperatorUser | undefined;
+
+  cleanStartInFlight = (async () => {
+    try {
+      const markerRef = doc(db, 'systemMeta', CLEAN_START_DOC_ID);
+      const markerSnap = await getDocFromServer(markerRef);
+      if (markerSnap.exists()) {
+        return false;
+      }
+
+      resolvedAdmin = await clearAllCollectionsFromCloud(defaultAdmin);
+      await setDoc(markerRef, {
+        cleanStartVersion: CLEAN_START_DOC_ID,
+        wipedAt: new Date().toISOString(),
+      });
+      return true;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `systemMeta/${CLEAN_START_DOC_ID}`);
+      return false;
+    }
+  })();
+
+  try {
+    const wiped = await cleanStartInFlight;
+    return { wiped, adminUser: resolvedAdmin };
+  } finally {
+    cleanStartInFlight = null;
+  }
+}
+
+const CLEAN_AX3000_DOC_ID = 'clean_ont_ax3000_20261116_v1';
+let cleanAx3000InFlight: Promise<boolean> | null = null;
+
+function isAx3000Text(value?: string): boolean {
+  const norm = (value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return norm.includes('onuapax3000') || norm.includes('ax3000');
+}
+
+/**
+ * Limpieza única de los seriales y MAC de la ONU-AP-AX3000 en Firestore
+ * solicitada por el usuario, dejando su stock en 0 sin afectar futuras cargas.
+ */
+export async function ensureClearAx3000SerialsOnce(): Promise<boolean> {
+  if (cleanAx3000InFlight) {
+    return cleanAx3000InFlight;
+  }
+
+  cleanAx3000InFlight = (async () => {
+    try {
+      const markerRef = doc(db, 'systemMeta', CLEAN_AX3000_DOC_ID);
+      const markerSnap = await getDocFromServer(markerRef);
+      if (markerSnap.exists()) {
+        return false;
+      }
+
+      const [productsSnap, ontSnap] = await Promise.all([
+        getDocs(collection(db, 'products')),
+        getDocs(collection(db, 'ontUnits')),
+      ]);
+
+      const matchedProducts: Product[] = [];
+      const matchedProductIds = new Set<string>();
+
+      productsSnap.forEach((docSnap) => {
+        const prod = docSnap.data() as Product;
+        if (
+          isAx3000Text(prod.name) ||
+          isAx3000Text(prod.model) ||
+          isAx3000Text(prod.sku) ||
+          isAx3000Text(prod.id)
+        ) {
+          matchedProductIds.add(prod.id);
+          matchedProducts.push(prod);
+        }
+      });
+
+      const unitIdsToDelete: string[] = [];
+      ontSnap.forEach((docSnap) => {
+        const unit = docSnap.data() as ONTUnit;
+        if (
+          matchedProductIds.has(unit.productId) ||
+          isAx3000Text(unit.productName) ||
+          isAx3000Text(unit.model)
+        ) {
+          unitIdsToDelete.push(docSnap.id);
+        }
+      });
+
+      await deleteONTIdsBatch(unitIdsToDelete);
+
+      for (const prod of matchedProducts) {
+        if (prod.stock !== 0) {
+          try {
+            await setDoc(
+              doc(db, 'products', prod.id),
+              sanitizeForFirestore({ ...prod, stock: 0 })
+            );
+          } catch (prodErr) {
+            handleFirestoreError(prodErr, OperationType.WRITE, `products/${prod.id}`);
+          }
+        }
+      }
+
+      await setDoc(markerRef, {
+        cleanStartVersion: CLEAN_AX3000_DOC_ID,
+        wipedAt: new Date().toISOString(),
+      });
+
+      return true;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `systemMeta/${CLEAN_AX3000_DOC_ID}`);
+      return false;
+    }
+  })();
+
+  try {
+    return await cleanAx3000InFlight;
+  } finally {
+    cleanAx3000InFlight = null;
+  }
+}
+
+const CLEAN_AX3000_MOVS_DOC_ID = 'clean_movs_ax3000_20261116_v2';
+let cleanAx3000MovsInFlight: Promise<boolean> | null = null;
+
+/**
+ * Limpieza única de los movimientos/recepciones de entrada (y seriales en Proveedores)
+ * asociados a ONU-AP-AX3000 en Firestore para dejar su historial y despachos en 0.
+ */
+export async function ensureClearAx3000MovementsOnce(): Promise<boolean> {
+  if (cleanAx3000MovsInFlight) {
+    return cleanAx3000MovsInFlight;
+  }
+
+  cleanAx3000MovsInFlight = (async () => {
+    try {
+      const markerRef = doc(db, 'systemMeta', CLEAN_AX3000_MOVS_DOC_ID);
+      const markerSnap = await getDocFromServer(markerRef);
+      if (markerSnap.exists()) {
+        return false;
+      }
+
+      const [productsSnap, ontSnap, movSnap] = await Promise.all([
+        getDocs(collection(db, 'products')),
+        getDocs(collection(db, 'ontUnits')),
+        getDocs(collection(db, 'movements')),
+      ]);
+
+      const matchedProducts: Product[] = [];
+      const matchedProductIds = new Set<string>();
+
+      productsSnap.forEach((docSnap) => {
+        const prod = docSnap.data() as Product;
+        if (
+          isAx3000Text(prod.name) ||
+          isAx3000Text(prod.model) ||
+          isAx3000Text(prod.sku) ||
+          isAx3000Text(prod.id)
+        ) {
+          matchedProductIds.add(prod.id);
+          matchedProducts.push(prod);
+        }
+      });
+
+      const unitIdsToDelete: string[] = [];
+      ontSnap.forEach((docSnap) => {
+        const unit = docSnap.data() as ONTUnit;
+        if (
+          matchedProductIds.has(unit.productId) ||
+          isAx3000Text(unit.productName) ||
+          isAx3000Text(unit.model)
+        ) {
+          unitIdsToDelete.push(docSnap.id);
+        }
+      });
+
+      const movIdsToDelete: string[] = [];
+      movSnap.forEach((docSnap) => {
+        const mov = docSnap.data() as Movement;
+        if (
+          mov.type === 'ENTRADA' &&
+          (matchedProductIds.has(mov.productId) ||
+            isAx3000Text(mov.productName) ||
+            isAx3000Text(mov.productSku))
+        ) {
+          movIdsToDelete.push(docSnap.id);
+        }
+      });
+
+      await deleteONTIdsBatch(unitIdsToDelete);
+      await deleteMovementIdsBatch(movIdsToDelete);
+
+      for (const prod of matchedProducts) {
+        if (prod.stock !== 0) {
+          try {
+            await setDoc(
+              doc(db, 'products', prod.id),
+              sanitizeForFirestore({ ...prod, stock: 0 })
+            );
+          } catch (prodErr) {
+            handleFirestoreError(prodErr, OperationType.WRITE, `products/${prod.id}`);
+          }
+        }
+      }
+
+      await setDoc(markerRef, {
+        cleanStartVersion: CLEAN_AX3000_MOVS_DOC_ID,
+        wipedAt: new Date().toISOString(),
+      });
+
+      return true;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `systemMeta/${CLEAN_AX3000_MOVS_DOC_ID}`);
+      return false;
+    }
+  })();
+
+  try {
+    return await cleanAx3000MovsInFlight;
+  } finally {
+    cleanAx3000MovsInFlight = null;
+  }
+}
+
+
+

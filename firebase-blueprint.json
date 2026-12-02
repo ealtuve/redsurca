@@ -244,6 +244,10 @@
           "type": "number",
           "description": "Total de clientes calculados pagados"
         },
+        "conceptTotals": {
+          "type": "object",
+          "description": "Desglose por producto o concepto con cantidad emitida (qty), USD y Bs."
+        },
         "notes": {
           "type": "string",
           "description": "Observaciones del arqueo"
@@ -322,6 +326,68 @@
           "description": "Dirección física del cliente",
           "maxLength": 250
         },
+        "contractNumber": {
+          "type": "string",
+          "description": "Número de contrato principal del cliente",
+          "maxLength": 64
+        },
+        "ip": {
+          "type": "string",
+          "description": "Dirección IP del contrato principal",
+          "maxLength": 64
+        },
+        "mac": {
+          "type": "string",
+          "description": "Dirección MAC del equipo del contrato principal",
+          "maxLength": 64
+        },
+        "hasMoreContracts": {
+          "type": "boolean",
+          "description": "Indica si el cliente posee más de un contrato"
+        },
+        "contracts": {
+          "type": "array",
+          "description": "Lista de contratos asociados al cliente con número de contrato, IP, MAC y dirección",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "contractNumber": { "type": "string" },
+              "ip": { "type": "string" },
+              "mac": { "type": "string" },
+              "address": { "type": "string" }
+            }
+          }
+        },
+        "registrationDate": {
+          "type": "string",
+          "description": "Fecha de inscripción del cliente (YYYY-MM-DD)"
+        },
+        "cutoffDay": {
+          "type": "number",
+          "description": "Día mensual de corte automático a medianoche (por defecto 10)"
+        },
+        "cutoffDate": {
+          "type": "string",
+          "description": "Fecha de corte mensual del cliente (YYYY-MM-DD)"
+        },
+        "internetPlanId": {
+          "type": "string",
+          "description": "ID del plan de internet suscrito"
+        },
+        "internetPlanName": {
+          "type": "string",
+          "description": "Nombre del plan de internet suscrito"
+        },
+        "internetServiceStatus": {
+          "type": "string",
+          "enum": ["ACTIVO", "CORTADO", "PENDIENTE"],
+          "description": "Estado del servicio de internet"
+        },
+        "lastPaidMonth": {
+          "type": "string",
+          "description": "Último mes pagado en formato YYYY-MM"
+        },
         "createdAt": {
           "type": "string",
           "description": "Fecha ISO de registro del cliente"
@@ -332,6 +398,55 @@
         }
       },
       "required": ["idDoc", "name"]
+    },
+    "InternetPlan": {
+      "title": "InternetPlan",
+      "description": "Plan de internet suscripto con tarifa base en USD e IVA",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 120 },
+        "speedMbps": { "type": "string", "maxLength": 64 },
+        "priceUSD": { "type": "number" },
+        "taxRate": { "type": "number" },
+        "description": { "type": "string", "maxLength": 250 },
+        "isDefault": { "type": "boolean" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["name", "priceUSD"]
+    },
+    "InternetPayment": {
+      "title": "InternetPayment",
+      "description": "Registro de pago o abono/crédito fraccionado multimoneda de servicio de internet",
+      "type": "object",
+      "properties": {
+        "receiptNumber": { "type": "string", "maxLength": 64 },
+        "date": { "type": "string" },
+        "billingMonth": { "type": "string", "maxLength": 16 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerIdDoc": { "type": "string", "maxLength": 40 },
+        "customerName": { "type": "string", "maxLength": 160 },
+        "customerPhone": { "type": "string", "maxLength": 40 },
+        "contractNumber": { "type": "string", "maxLength": 64 },
+        "planId": { "type": "string" },
+        "planName": { "type": "string", "maxLength": 120 },
+        "baseAmountUSD": { "type": "number" },
+        "taxRate": { "type": "number" },
+        "taxUSD": { "type": "number" },
+        "totalDueUSD": { "type": "number" },
+        "bcvRate": { "type": "number" },
+        "totalDueBs": { "type": "number" },
+        "paidUSD": { "type": "number" },
+        "paidBs": { "type": "number" },
+        "remainingUSD": { "type": "number" },
+        "remainingBs": { "type": "number" },
+        "status": { "type": "string", "enum": ["PAGADO", "ABONO_CREDITO"] },
+        "isCredit": { "type": "boolean" },
+        "creditDueDate": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "operatorName": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["receiptNumber", "customerId", "totalDueUSD", "status"]
     },
     "WarrantyReturn": {
       "title": "WarrantyReturn",
@@ -435,6 +550,70 @@
         }
       },
       "required": ["id", "label"]
+    },
+    "SystemMeta": {
+      "title": "SystemMeta",
+      "description": "Metadatos de control de inicialización limpia del sistema",
+      "type": "object",
+      "properties": {
+        "cleanStartVersion": {
+          "type": "string",
+          "description": "Versión del reinicio limpio aplicado",
+          "maxLength": 64
+        },
+        "wipedAt": {
+          "type": "string",
+          "description": "Fecha ISO en la que se ejecutó la limpieza",
+          "maxLength": 64
+        }
+      },
+      "required": ["cleanStartVersion", "wipedAt"]
+    },
+    "InstallationOrder": {
+      "title": "InstallationOrder",
+      "description": "Orden de instalación técnica vinculada estrictamente a equipos facturados (ONT / ONU / Router)",
+      "type": "object",
+      "properties": {
+        "orderNumber": { "type": "string", "maxLength": 64 },
+        "invoiceId": { "type": "string", "maxLength": 128 },
+        "invoiceNumber": { "type": "string", "maxLength": 64 },
+        "invoiceDate": { "type": "string" },
+        "technicianName": { "type": "string", "maxLength": 120 },
+        "scheduledDate": { "type": "string", "maxLength": 20 },
+        "originalScheduledDate": { "type": "string", "maxLength": 20 },
+        "status": {
+          "type": "string",
+          "enum": ["PROGRAMADA", "EN_CAMPO", "REPROGRAMADA", "INSTALADA", "ANULADA"]
+        },
+        "items": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "assignedIp": { "type": "string", "maxLength": 64, "description": "Dirección IP asignada durante la instalación en campo" },
+        "opticalPowerDbi": { "type": "string", "maxLength": 32, "description": "Potencia óptica medida en dBi" },
+        "temperatureC": { "type": "string", "maxLength": 32, "description": "Temperatura del equipo en °C" },
+        "fieldObservation": { "type": "string", "maxLength": 500, "description": "Observaciones técnicas del instalador en campo" },
+        "installedAt": { "type": "string", "maxLength": 40, "description": "Fecha y hora ISO cuando se marcó como instalada" },
+        "installedBy": { "type": "string", "maxLength": 120, "description": "Nombre del técnico que reportó la instalación" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "updatedBy": { "type": "string" }
+      },
+      "required": ["orderNumber", "invoiceId", "invoiceNumber", "technicianName", "scheduledDate", "status", "items"]
+    },
+    "Technician": {
+      "title": "Technician",
+      "description": "Técnico instalador registrado para asignarle órdenes de instalación de equipos facturados",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 120 },
+        "idDoc": { "type": "string", "maxLength": 40 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "specialty": { "type": "string", "maxLength": 120 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["name", "active"]
     }
   },
   "firestore": {
@@ -503,6 +682,36 @@
         "$ref": "#/entities/DefectCategory"
       },
       "description": "Categorías de defectos/fallas para devoluciones y reemplazos"
+    },
+    "/systemMeta/{metaId}": {
+      "schema": {
+        "$ref": "#/entities/SystemMeta"
+      },
+      "description": "Registro único de control de reinicio en limpio del sistema"
+    },
+    "/internetPlans/{planId}": {
+      "schema": {
+        "$ref": "#/entities/InternetPlan"
+      },
+      "description": "Catálogo de planes de internet suscritos"
+    },
+    "/internetPayments/{paymentId}": {
+      "schema": {
+        "$ref": "#/entities/InternetPayment"
+      },
+      "description": "Pagos completos y abonos/créditos de mensualidades de internet"
+    },
+    "/installationOrders/{orderId}": {
+      "schema": {
+        "$ref": "#/entities/InstallationOrder"
+      },
+      "description": "Órdenes de instalación técnica y salida de equipos facturados para clientes"
+    },
+    "/technicians/{technicianId}": {
+      "schema": {
+        "$ref": "#/entities/Technician"
+      },
+      "description": "Directorio de técnicos instaladores registrados"
     }
   }
 }

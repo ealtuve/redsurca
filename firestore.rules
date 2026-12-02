@@ -102,7 +102,19 @@ service cloud.firestore {
         incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 160 &&
         (!('phone' in incoming()) || incoming().phone == null || (incoming().phone is string && incoming().phone.size() <= 40)) &&
         (!('email' in incoming()) || incoming().email == null || (incoming().email is string && incoming().email.size() <= 120)) &&
-        (!('address' in incoming()) || incoming().address == null || (incoming().address is string && incoming().address.size() <= 250));
+        (!('address' in incoming()) || incoming().address == null || (incoming().address is string && incoming().address.size() <= 250)) &&
+        (!('contractNumber' in incoming()) || incoming().contractNumber == null || (incoming().contractNumber is string && incoming().contractNumber.size() <= 64)) &&
+        (!('ip' in incoming()) || incoming().ip == null || (incoming().ip is string && incoming().ip.size() <= 64)) &&
+        (!('mac' in incoming()) || incoming().mac == null || (incoming().mac is string && incoming().mac.size() <= 64)) &&
+        (!('hasMoreContracts' in incoming()) || incoming().hasMoreContracts is bool) &&
+        (!('contracts' in incoming()) || (incoming().contracts is list && incoming().contracts.size() <= 20)) &&
+        (!('registrationDate' in incoming()) || incoming().registrationDate == null || (incoming().registrationDate is string && incoming().registrationDate.size() <= 20)) &&
+        (!('cutoffDay' in incoming()) || incoming().cutoffDay == null || (incoming().cutoffDay is number && incoming().cutoffDay >= 1 && incoming().cutoffDay <= 31)) &&
+        (!('cutoffDate' in incoming()) || incoming().cutoffDate == null || (incoming().cutoffDate is string && incoming().cutoffDate.size() <= 20)) &&
+        (!('internetPlanId' in incoming()) || incoming().internetPlanId == null || (incoming().internetPlanId is string && incoming().internetPlanId.size() <= 128)) &&
+        (!('internetPlanName' in incoming()) || incoming().internetPlanName == null || (incoming().internetPlanName is string && incoming().internetPlanName.size() <= 120)) &&
+        (!('internetServiceStatus' in incoming()) || incoming().internetServiceStatus == null || incoming().internetServiceStatus in ['ACTIVO', 'CORTADO', 'PENDIENTE']) &&
+        (!('lastPaidMonth' in incoming()) || incoming().lastPaidMonth == null || (incoming().lastPaidMonth is string && incoming().lastPaidMonth.size() <= 16));
       allow delete: if isValidId(customerId);
     }
 
@@ -142,6 +154,77 @@ service cloud.firestore {
         incoming().label is string && incoming().label.size() >= 2 && incoming().label.size() <= 120 &&
         (!('description' in incoming()) || incoming().description == null || (incoming().description is string && incoming().description.size() <= 250));
       allow delete: if isValidId(defectId);
+    }
+
+    // 12. Control de inicialización limpia
+    match /systemMeta/{metaId} {
+      allow get: if isValidId(metaId);
+      allow create, update: if isValidId(metaId) &&
+        incoming().keys().hasAll(['cleanStartVersion', 'wipedAt']) &&
+        incoming().keys().hasOnly(['cleanStartVersion', 'wipedAt']) &&
+        incoming().cleanStartVersion is string && incoming().cleanStartVersion.size() > 0 && incoming().cleanStartVersion.size() <= 64 &&
+        incoming().wipedAt is string && incoming().wipedAt.size() > 0 && incoming().wipedAt.size() <= 64;
+    }
+
+    // 13. Planes de Internet Suscritos
+    match /internetPlans/{planId} {
+      allow get: if isValidId(planId);
+      allow list: if true;
+      allow create, update: if isValidId(planId) &&
+        incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 120 &&
+        incoming().priceUSD is number && incoming().priceUSD >= 0 &&
+        incoming().taxRate is number && incoming().taxRate >= 0 && incoming().taxRate <= 1;
+      allow delete: if isValidId(planId);
+    }
+
+    // 14. Pagos y Abonos de Clientes de Internet
+    match /internetPayments/{paymentId} {
+      allow get: if isValidId(paymentId);
+      allow list: if true;
+      allow create, update: if isValidId(paymentId) &&
+        incoming().receiptNumber is string && incoming().receiptNumber.size() > 0 && incoming().receiptNumber.size() <= 64 &&
+        incoming().customerId is string && incoming().customerId.size() > 0 && incoming().customerId.size() <= 128 &&
+        incoming().totalDueUSD is number && incoming().totalDueUSD >= 0 &&
+        incoming().paidUSD is number && incoming().paidUSD >= 0 &&
+        incoming().remainingUSD is number && incoming().remainingUSD >= 0 &&
+        incoming().status in ['PAGADO', 'ABONO_CREDITO'];
+      allow delete: if isValidId(paymentId);
+    }
+
+    // 15. Órdenes de Instalación Técnica de Equipos Facturados
+    match /installationOrders/{orderId} {
+      allow get: if isValidId(orderId);
+      allow list: if true;
+      allow create, update: if isValidId(orderId) &&
+        incoming().orderNumber is string && incoming().orderNumber.size() > 0 && incoming().orderNumber.size() <= 64 &&
+        incoming().invoiceId is string && incoming().invoiceId.size() > 0 && incoming().invoiceId.size() <= 128 &&
+        incoming().invoiceNumber is string && incoming().invoiceNumber.size() > 0 && incoming().invoiceNumber.size() <= 64 &&
+        incoming().technicianName is string && incoming().technicianName.size() >= 2 && incoming().technicianName.size() <= 120 &&
+        incoming().scheduledDate is string && incoming().scheduledDate.size() == 10 &&
+        incoming().status in ['PROGRAMADA', 'EN_CAMPO', 'REPROGRAMADA', 'INSTALADA', 'ANULADA'] &&
+        incoming().items is list && incoming().items.size() > 0 && incoming().items.size() <= 50 &&
+        (!('originalScheduledDate' in incoming()) || incoming().originalScheduledDate == null || (incoming().originalScheduledDate is string && incoming().originalScheduledDate.size() <= 20)) &&
+        (!('notes' in incoming()) || incoming().notes == null || (incoming().notes is string && incoming().notes.size() <= 500)) &&
+        (!('assignedIp' in incoming()) || incoming().assignedIp == null || (incoming().assignedIp is string && incoming().assignedIp.size() <= 64)) &&
+        (!('opticalPowerDbi' in incoming()) || incoming().opticalPowerDbi == null || (incoming().opticalPowerDbi is string && incoming().opticalPowerDbi.size() <= 32)) &&
+        (!('temperatureC' in incoming()) || incoming().temperatureC == null || (incoming().temperatureC is string && incoming().temperatureC.size() <= 32)) &&
+        (!('fieldObservation' in incoming()) || incoming().fieldObservation == null || (incoming().fieldObservation is string && incoming().fieldObservation.size() <= 500)) &&
+        (!('installedAt' in incoming()) || incoming().installedAt == null || (incoming().installedAt is string && incoming().installedAt.size() <= 40)) &&
+        (!('installedBy' in incoming()) || incoming().installedBy == null || (incoming().installedBy is string && incoming().installedBy.size() <= 120));
+      allow delete: if isValidId(orderId);
+    }
+
+    // 16. Directorio de Técnicos Instaladores
+    match /technicians/{technicianId} {
+      allow get: if isValidId(technicianId);
+      allow list: if true;
+      allow create, update: if isValidId(technicianId) &&
+        incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 120 &&
+        incoming().active is bool &&
+        (!('idDoc' in incoming()) || incoming().idDoc == null || (incoming().idDoc is string && incoming().idDoc.size() <= 40)) &&
+        (!('phone' in incoming()) || incoming().phone == null || (incoming().phone is string && incoming().phone.size() <= 40)) &&
+        (!('specialty' in incoming()) || incoming().specialty == null || (incoming().specialty is string && incoming().specialty.size() <= 120));
+      allow delete: if isValidId(technicianId);
     }
   }
 }

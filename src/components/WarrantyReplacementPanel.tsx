@@ -981,7 +981,7 @@ export const WarrantyReplacementPanel: React.FC<WarrantyReplacementPanelProps> =
 
             <div className="p-6 text-xs font-mono space-y-3 print:p-2">
               <div className="text-center border-b border-dashed border-slate-300 pb-3">
-                <h2 className="text-base font-black">REDSURCA S.A.</h2>
+                <h2 className="text-base font-black">RED SURAMERICA, C.A. (REDSURCA)</h2>
                 <p className="text-[11px] font-sans text-slate-600">
                   Comprobante de Garantía / {printedReceipt.type}
                 </p>

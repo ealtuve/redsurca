@@ -15,77 +15,25 @@
 
 /* =========================================================
    SISTEMA DE GESTIÓN COMERCIAL & TPV PROFESIONAL
-   Estética Windows Desktop Clásica (#ece9d8 / #0d427c / #fefce8)
+   Paleta fija Windows Desktop Clásica (#ece9d8 / #0d427c / #fefce8)
+   No sobrescribir --color-slate-* ni --color-white de Tailwind.
    ========================================================= */
-html[data-theme="light"],
-html:not([data-theme="dark"]):not([data-theme="soft"]) {
-  --color-slate-950: #ece9d8;
-  --color-slate-900: #ffffff;
-  --color-slate-850: #f8f7f2;
-  --color-slate-800: #e4e1d4;
-  --color-slate-700: #c5c2b4;
-  --color-slate-600: #64748b;
-  --color-slate-500: #64748b;
-  --color-slate-400: #475569;
-  --color-slate-300: #334155;
-  --color-slate-200: #1e293b;
-  --color-slate-100: #0f172a;
-  --color-white: #0f172a;
+:root,
+html {
   color-scheme: light;
 }
 
-html[data-theme="light"] body,
-html:not([data-theme="dark"]):not([data-theme="soft"]) body {
+html,
+body {
   background-color: #ece9d8;
   color: #0f172a;
 }
 
-/* =========================================================
-   TEMA 2: SUAVE / DESCANSO VISUAL
-   ========================================================= */
-html[data-theme="soft"] {
-  --color-slate-950: #181c24;
-  --color-slate-900: #212631;
-  --color-slate-850: #29303e;
-  --color-slate-800: #333c4d;
-  --color-slate-700: #424d63;
-  --color-slate-600: #62708f;
-  --color-slate-500: #8897ba;
-  --color-slate-400: #a7b6d6;
-  --color-slate-300: #cad6ed;
-  --color-slate-200: #e2eaf8;
-  --color-slate-100: #f0f4fc;
-  --color-white: #f5f8ff;
+html[data-ui-mode='modern'],
+html[data-ui-mode='modern'] body {
   color-scheme: dark;
-}
-
-html[data-theme="soft"] body {
-  background-color: #181c24;
-  color: #cad6ed;
-}
-
-/* =========================================================
-   TEMA 3: OSCURO
-   ========================================================= */
-html[data-theme="dark"] {
-  --color-slate-950: #020617;
-  --color-slate-900: #0f172a;
-  --color-slate-850: #141f36;
-  --color-slate-800: #1e293b;
-  --color-slate-700: #334155;
-  --color-slate-600: #475569;
-  --color-slate-500: #64748b;
-  --color-slate-400: #94a3b8;
-  --color-slate-300: #cbd5e1;
-  --color-slate-200: #e2e8f0;
-  --color-slate-100: #f8fafc;
-  --color-white: #ffffff;
-  color-scheme: dark;
-}
-
-html[data-theme="dark"] body {
-  background-color: #020617;
-  color: #f8fafc;
+  background-color: #181920;
+  color: #f1f5f9;
 }
 
 /* =========================================================
@@ -162,3 +110,531 @@ html[data-theme="dark"] body {
   background-color: #0f2d6b;
   color: #ffffff;
 }
+
+.tpv-dropdown-panel {
+  background-color: #ffffff;
+  border: 2px solid #0d427c;
+  color: #0f172a;
+}
+
+.tpv-dropdown-item {
+  background-color: #ffffff;
+  color: #0f172a;
+  border-bottom: 1px solid #e2e8f0;
+  border-left: 3px solid transparent;
+  border-radius: 0;
+  transition: background-color 0.1s ease;
+}
+
+.tpv-dropdown-item:hover {
+  background-color: #f1f5f9;
+}
+
+.tpv-dropdown-item-active {
+  background-color: #dbeafe;
+  color: #0f172a;
+  border-bottom: 1px solid #bfdbfe;
+  border-left: 3px solid #1d4ed8;
+  border-radius: 0;
+}
+
+/* =========================================================
+   MODO MODERNO OSCURO (#181920 / #2b2e3b / #636be8)
+   Aplica estilo Dashboard Moderno a todos los módulos del sistema.
+   100% reversible al volver a Vista Clásica (data-ui-mode="classic").
+   El ticket térmico 80mm (.thermal-ticket-80mm) queda siempre intacto.
+   ========================================================= */
+html[data-ui-mode='modern'] .modern-module-scope {
+  color: #e2e8f0;
+}
+
+/* Scrollbars elegantes en modo oscuro */
+html[data-ui-mode='modern'] ::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+html[data-ui-mode='modern'] ::-webkit-scrollbar-track {
+  background: #1c1e27;
+}
+html[data-ui-mode='modern'] ::-webkit-scrollbar-thumb {
+  background: #3d4256;
+  border-radius: 9999px;
+}
+html[data-ui-mode='modern'] ::-webkit-scrollbar-thumb:hover {
+  background: #525975;
+}
+
+/* Clases TPV transformadas al sistema de tarjetas oscuras redondeadas */
+html[data-ui-mode='modern'] .modern-module-scope .tpv-titlebar {
+  background: #232633;
+  border-bottom: 1px solid #383d52;
+  color: #ffffff;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope .tpv-panel {
+  background-color: #2b2e3b;
+  border: 1px solid #383d52;
+  border-radius: 16px;
+  color: #f1f5f9;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope .tpv-groupbox {
+  background-color: #242734;
+  border: 1px solid #383d52;
+  border-radius: 14px;
+  color: #f1f5f9;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope .tpv-btn-bevel {
+  background: #323647;
+  border: 1px solid #444a63;
+  border-radius: 10px;
+  color: #e2e8f0;
+  box-shadow: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope .tpv-btn-bevel:hover:not(:disabled) {
+  background: #3c4156;
+  border-color: #636be8;
+  color: #ffffff;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope .tpv-btn-active {
+  background: #636be8;
+  border: 1px solid #757df0;
+  border-radius: 10px;
+  color: #ffffff;
+  box-shadow: none;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope .tpv-btn-primary {
+  background: #636be8;
+  border: 1px solid #757df0;
+  border-radius: 10px;
+  color: #ffffff;
+  box-shadow: none;
+  transition: background-color 0.15s ease;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope .tpv-btn-primary:hover:not(:disabled) {
+  background: #545cd9;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope .tpv-input-yellow {
+  background-color: #20232f;
+  border: 1px solid #3f455c;
+  border-radius: 10px;
+  color: #f8fafc;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope .tpv-row-yellow {
+  background-color: #2b2e3b;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope .tpv-row-yellow:hover {
+  background-color: #34384a;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope .tpv-total-navy {
+  background-color: #202330;
+  border: 1px solid #636be8;
+  border-radius: 14px;
+  color: #ffffff;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope .tpv-dropdown-panel {
+  background-color: #1c1f2b;
+  border: 1px solid #4e567a;
+  border-radius: 12px;
+  color: #f8fafc;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope .tpv-dropdown-item {
+  background-color: #1c1f2b;
+  color: #f1f5f9;
+  border-bottom: 1px solid #2e3348;
+  border-left: 3px solid transparent;
+  border-radius: 0;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope .tpv-dropdown-item:hover {
+  background-color: #272c40;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope .tpv-dropdown-item-active {
+  background-color: #31385c;
+  color: #ffffff;
+  border-bottom: 1px solid #444d7a;
+  border-left: 3px solid #757df0;
+  border-radius: 0;
+}
+
+/* Superficies claras heredadas -> Tarjetas y sub-paneles Slate-Indigo (excluyendo ticket 80mm) */
+html[data-ui-mode='modern'] .modern-module-scope :where(
+  .bg-\[\#ece9d8\],
+  .bg-\[\#f3f3f0\],
+  .bg-\[\#f1f0ea\],
+  .bg-\[\#f8f7f2\],
+  .bg-\[\#f8fafc\],
+  .bg-\[\#e2e8f0\],
+  .bg-\[\#e5e2d5\],
+  .bg-\[\#e8e5d8\],
+  .bg-\[\#f0f2f5\],
+  .bg-\[\#f1f5f9\],
+  .bg-\[\#f4f3ed\],
+  .bg-\[\#f4f3ee\],
+  .bg-\[\#fbfaf6\],
+  .bg-\[\#fcfbf7\],
+  .bg-slate-50,
+  .bg-slate-100,
+  .bg-gray-100
+):not(.thermal-ticket-80mm):not(.thermal-ticket-80mm *) {
+  background-color: #242734;
+  color: #e2e8f0;
+  border-radius: 14px;
+}
+
+/* Badges neutros (contadores) con alto contraste sobre botones oscuros */
+html[data-ui-mode='modern'] .modern-module-scope :where(
+  .bg-slate-200,
+  .bg-slate-200\/80,
+  .bg-gray-200
+):not(.thermal-ticket-80mm):not(.thermal-ticket-80mm *) {
+  background-color: #1a1d28;
+  color: #f8fafc;
+  border: 1px solid #4a516b;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope :where(
+  .bg-white,
+  .bg-white\/90
+):not(.thermal-ticket-80mm):not(.thermal-ticket-80mm *) {
+  background-color: #2b2e3b;
+  color: #f1f5f9;
+  border-radius: 14px;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope :where(
+  .bg-\[\#fefce8\],
+  .bg-\[\#fefdf0\]
+):not(.thermal-ticket-80mm):not(.thermal-ticket-80mm *) {
+  background-color: #20232f;
+  color: #f8fafc;
+  border-radius: 10px;
+}
+
+/* Hover y resaltado en listas, dropdowns y tablas */
+html[data-ui-mode='modern'] .modern-module-scope :where(
+  .hover\:bg-\[\#fefce8\]:hover,
+  .hover\:bg-\[\#fef9c3\]:hover,
+  .hover\:bg-\[\#f8fafc\]:hover,
+  .hover\:bg-\[\#f1f0ea\]:hover,
+  .hover\:bg-slate-50:hover,
+  .hover\:bg-slate-100:hover,
+  .hover\:bg-blue-50:hover
+):not(.thermal-ticket-80mm):not(.thermal-ticket-80mm *) {
+  background-color: #35394b;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope :where(
+  .bg-\[\#fef08a\]
+):not(.thermal-ticket-80mm):not(.thermal-ticket-80mm *) {
+  background-color: rgba(99, 107, 232, 0.28);
+  color: #ffffff;
+}
+
+/* Campos de formulario consistentes y legibles */
+html[data-ui-mode='modern'] .modern-module-scope :where(
+  input:not([type='checkbox']):not([type='radio']),
+  select,
+  textarea
+):not(.thermal-ticket-80mm *) {
+  background-color: #20232f;
+  color: #f8fafc;
+  border-color: #3f455c;
+  border-radius: 10px;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope :where(
+  input[type='checkbox'],
+  input[type='radio']
+):not(.thermal-ticket-80mm *) {
+  accent-color: #636be8;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope :where(
+  input:not([type='checkbox']):not([type='radio']),
+  select,
+  textarea
+):focus:not(.thermal-ticket-80mm *) {
+  background-color: #1b1e28;
+  border-color: #636be8;
+  outline: none;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope :where(
+  input:not([type='checkbox']):not([type='radio']),
+  select,
+  textarea
+):disabled:not(.thermal-ticket-80mm *) {
+  background-color: #1a1c26;
+  color: #7c849f;
+  border-color: #2f3345;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope :where(input, textarea)::placeholder {
+  color: #7c849f;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope select option {
+  background-color: #20232f;
+  color: #f8fafc;
+}
+
+/* Tablas oscuras limpias */
+html[data-ui-mode='modern'] .modern-module-scope table thead tr:not(.thermal-ticket-80mm *) {
+  background-color: #222531;
+  color: #a9b2cc;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope table tbody tr:not(.thermal-ticket-80mm *) {
+  border-color: #35394b;
+}
+
+/* Bordes suaves oscuros */
+html[data-ui-mode='modern'] .modern-module-scope :where(
+  .border-\[\#94a3b8\],
+  .border-\[\#cbd5e1\],
+  .border-\[\#e5e7eb\],
+  .border-\[\#c8c3b4\],
+  .border-\[\#c5c2b4\],
+  .border-\[\#d4d0c2\],
+  .border-\[\#e5e2d5\],
+  .border-\[\#a8a496\],
+  .border-\[\#b6b2a3\],
+  .border-\[\#0b3c75\],
+  .border-\[\#155aa1\],
+  .border-\[\#0d427c\],
+  .border-slate-200,
+  .border-slate-300,
+  .border-slate-400
+):not(.thermal-ticket-80mm):not(.thermal-ticket-80mm *) {
+  border-color: #3a3f54;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope :where(
+  .divide-\[\#e5e7eb\] > :not([hidden]) ~ :not([hidden]),
+  .divide-slate-200 > :not([hidden]) ~ :not([hidden])
+):not(.thermal-ticket-80mm *) {
+  border-color: #35394b;
+}
+
+/* Tipografía oscura heredada -> Texto blanco/slate legible WCAG AA (sin tocar text-white) */
+html[data-ui-mode='modern'] .modern-module-scope :where(
+  .text-slate-900,
+  .text-slate-800,
+  .text-\[\#0f172a\],
+  .text-\[\#1e293b\]
+):not(.thermal-ticket-80mm):not(.thermal-ticket-80mm *) {
+  color: #f8fafc;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope :where(
+  .text-slate-700,
+  .text-gray-700
+):not(.thermal-ticket-80mm):not(.thermal-ticket-80mm *) {
+  color: #d6dce9;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope :where(
+  .text-slate-600,
+  .text-slate-500
+):not(.thermal-ticket-80mm):not(.thermal-ticket-80mm *) {
+  color: #9ba3bd;
+}
+
+/* Azules institucionales -> Periwinkle-Indigo brillante del dashboard */
+html[data-ui-mode='modern'] .modern-module-scope :where(
+  .text-\[\#0b3c75\],
+  .text-\[\#0d427c\],
+  .text-\[\#0f2d6b\],
+  .text-\[\#155aa1\],
+  .text-\[\#1d4ed8\],
+  .text-\[\#0369a1\],
+  .text-\[\#0c4a6e\],
+  .text-indigo-700
+):not(.thermal-ticket-80mm):not(.thermal-ticket-80mm *) {
+  color: #a9b0f7;
+}
+
+/* Badges y alertas semánticas (Verde Lima, Coral, Ámbar, Índigo, Teal) */
+html[data-ui-mode='modern'] .modern-module-scope :where(.bg-\[\#dcfce7\], .bg-\[\#f0fdf4\], .bg-\[\#bbf7d0\]):not(.thermal-ticket-80mm *) {
+  background-color: rgba(34, 197, 94, 0.2);
+}
+html[data-ui-mode='modern'] .modern-module-scope :where(.border-\[\#86efac\], .border-\[\#16a34a\]):not(.thermal-ticket-80mm *) {
+  border-color: rgba(134, 239, 172, 0.42);
+}
+html[data-ui-mode='modern'] .modern-module-scope :where(.text-\[\#15803d\], .text-\[\#166534\]):not(.thermal-ticket-80mm *) {
+  color: #86efac;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope :where(.bg-\[\#fee2e2\], .bg-\[\#fecaca\], .bg-\[\#fef2f2\], .bg-\[\#fff5f5\], .bg-red-50, .bg-red-100):not(.thermal-ticket-80mm *) {
+  background-color: rgba(239, 68, 68, 0.2);
+}
+html[data-ui-mode='modern'] .modern-module-scope :where(.border-\[\#fca5a5\], .border-\[\#dc2626\], .border-red-300):not(.thermal-ticket-80mm *) {
+  border-color: rgba(248, 113, 113, 0.45);
+}
+html[data-ui-mode='modern'] .modern-module-scope :where(.text-\[\#991b1b\], .text-\[\#b91c1c\], .text-red-600, .text-red-700, .text-red-800):not(.thermal-ticket-80mm *) {
+  color: #fca5a5;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope :where(.bg-\[\#fef9c3\], .bg-\[\#fef3c7\], .bg-\[\#ffedd5\], .bg-\[\#fed7aa\], .bg-\[\#fffbeb\], .bg-\[\#fffdeb\]):not(.thermal-ticket-80mm *) {
+  background-color: rgba(245, 158, 11, 0.22);
+}
+html[data-ui-mode='modern'] .modern-module-scope :where(.border-\[\#fde047\], .border-\[\#fcd34d\], .border-\[\#fdba74\]):not(.thermal-ticket-80mm *) {
+  border-color: rgba(251, 191, 36, 0.42);
+}
+html[data-ui-mode='modern'] .modern-module-scope :where(.text-\[\#854d0e\], .text-\[\#92400e\], .text-\[\#b45309\], .text-\[\#9a3412\]):not(.thermal-ticket-80mm *) {
+  color: #fde047;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope :where(
+  .bg-\[\#dbeafe\],
+  .bg-\[\#bfdbfe\],
+  .bg-\[\#dce6f2\],
+  .bg-\[\#e8eef7\],
+  .bg-\[\#e0f2fe\],
+  .bg-\[\#f0f9ff\],
+  .bg-\[\#bae6fd\],
+  .bg-\[\#e0e7ff\],
+  .bg-\[\#eff6ff\]
+):not(input):not(select):not(textarea):not(.thermal-ticket-80mm *) {
+  background-color: rgba(99, 107, 232, 0.2);
+}
+html[data-ui-mode='modern'] .modern-module-scope :where(.border-\[\#93c5fd\], .border-\[\#60a5fa\], .border-\[\#0284c7\], .border-\[\#a5b4fc\], .border-\[\#818cf8\]):not(.thermal-ticket-80mm *) {
+  border-color: rgba(129, 140, 248, 0.45);
+}
+html[data-ui-mode='modern'] .modern-module-scope :where(.text-\[\#3730a3\]):not(.thermal-ticket-80mm *) {
+  color: #c7d2fe;
+}
+
+html[data-ui-mode='modern'] .modern-module-scope :where(.bg-\[\#ccfbf1\], .bg-\[\#f0fdfa\], .bg-\[\#99f6e4\]):not(.thermal-ticket-80mm *) {
+  background-color: rgba(20, 184, 166, 0.2);
+}
+html[data-ui-mode='modern'] .modern-module-scope :where(.border-\[\#5eead4\], .border-\[\#0d9488\]):not(.thermal-ticket-80mm *) {
+  border-color: rgba(45, 212, 191, 0.42);
+}
+html[data-ui-mode='modern'] .modern-module-scope :where(.text-\[\#0f766e\]):not(.thermal-ticket-80mm *) {
+  color: #5eead4;
+}
+
+/* =========================================================
+   IMPRESIÓN DE TICKET TÉRMICO 80MM (2 COPIAS: CLIENTE + CONTABILIDAD)
+   Siempre papel blanco y tinta negra pura en ambos modos
+   ========================================================= */
+.thermal-ticket-80mm {
+  background-color: #ffffff !important;
+  font-family: 'Consolas', 'DejaVu Sans Mono', 'JetBrains Mono', 'Courier New', monospace !important;
+  font-weight: 700 !important;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.thermal-ticket-80mm,
+.thermal-ticket-80mm * {
+  color: #000000 !important;
+  border-color: #000000;
+  opacity: 1 !important;
+  font-weight: 700 !important;
+  -webkit-font-smoothing: none !important;
+  -moz-osx-font-smoothing: auto !important;
+  font-smooth: never;
+}
+
+@media print {
+  @page {
+    size: 80mm auto;
+    margin: 0;
+  }
+
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    width: 80mm !important;
+    height: auto !important;
+    overflow: visible !important;
+    -webkit-font-smoothing: none !important;
+  }
+
+  body * {
+    visibility: hidden !important;
+  }
+
+  .thermal-ticket-80mm-batch,
+  .thermal-ticket-80mm-batch *,
+  .thermal-ticket-80mm,
+  .thermal-ticket-80mm * {
+    visibility: visible !important;
+    color: #000000 !important;
+    border-color: #000000 !important;
+    opacity: 1 !important;
+    font-weight: 700 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    -webkit-font-smoothing: none !important;
+    text-shadow: 0 0 0 #000000;
+  }
+
+  .thermal-ticket-80mm-screen-only {
+    display: none !important;
+    visibility: hidden !important;
+  }
+
+  .thermal-ticket-80mm-batch {
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 76mm !important;
+    max-width: 76mm !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    display: block !important;
+    background: #ffffff !important;
+    overflow: visible !important;
+  }
+
+  .thermal-ticket-80mm {
+    position: relative !important;
+    top: auto !important;
+    left: auto !important;
+    display: block !important;
+    width: 76mm !important;
+    max-width: 76mm !important;
+    margin: 0 !important;
+    padding: 3mm 2.5mm 6mm 2.5mm !important;
+    background: #ffffff !important;
+    border: none !important;
+    box-shadow: none !important;
+    font-family: 'Consolas', 'DejaVu Sans Mono', 'JetBrains Mono', 'Courier New', monospace !important;
+    font-weight: 700 !important;
+    font-size: 12px !important;
+    line-height: 1.38 !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .thermal-ticket-80mm-copy-1 {
+    break-after: page !important;
+    page-break-after: always !important;
+  }
+
+  .thermal-ticket-80mm-copy-2 {
+    break-after: auto !important;
+    page-break-after: auto !important;
+  }
+}
+

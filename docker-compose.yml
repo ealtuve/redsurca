@@ -1,10 +1,12 @@
 services:
   loginet-isp:
     build: .
-    container_name: loginet_isp_intranet
+    container_name: redsurca_sistema_online
     restart: always
     ports:
-      # Puedes cambiar el puerto izquierdo si ya usas el 80 en tu servidor (ej. "8080:80")
-      - "80:80"
+      # Puedes cambiar el puerto izquierdo si ya usas el 80 en tu servidor (ej. "8080:3000")
+      - "80:3000"
     environment:
       - NODE_ENV=production
+      - PORT=3000
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}

@@ -1,13 +1,16 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
   Barcode,
+  CheckCircle2,
   Edit3,
   Eye,
   Plus,
   QrCode,
   Search,
+  Trash2,
   Truck,
   X,
 } from 'lucide-react';
@@ -25,17 +28,51 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onOpenEntry }) => 
     movements,
     addProduct,
     updateProduct,
+    deleteONTUnit,
+    clearProductONTUnitsStock,
+    clearAllONTUnitsStock,
     categories,
     addCategory,
     getCategoryName,
+    activeTab,
+    globalSearchQuery,
+    globalSearchIntent,
   } = useInventory();
 
   const [activeSubTab, setActiveSubTab] = useState<'catalogo' | 'seriales' | 'kardex'>('catalogo');
   const [merchandiseSearch, setMerchandiseSearch] = useState('');
+
+  // Sincronizar búsqueda global desde la barra superior del shell
+  useEffect(() => {
+    if (activeTab !== 'inventario') return;
+    if (globalSearchIntent?.productId) {
+      const target = products.find((p) => p.id === globalSearchIntent.productId);
+      if (target) {
+        setActiveSubTab('catalogo');
+        setMerchandiseSearch(target.sku || target.name);
+        return;
+      }
+    }
+    if (globalSearchQuery.trim()) {
+      setMerchandiseSearch(globalSearchQuery);
+    }
+  }, [activeTab, globalSearchQuery, globalSearchIntent, products]);
   const [categoryFilter, setCategoryFilter] = useState<'ALL' | ProductCategory | 'ONT_ONLY'>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'en_stock' | 'bajo_stock' | 'no_stock'>('ALL');
   const [movementTypeFilter, setMovementTypeFilter] = useState<'ALL' | 'ENTRADA' | 'SALIDA'>('ALL');
   const [selectedOntModelId, setSelectedOntModelId] = useState<string | null>(null);
+
+  // Serial / MAC deletion states
+  const [isConfirmClearSerialsOpen, setIsConfirmClearSerialsOpen] = useState(false);
+  const [isClearingSerials, setIsClearingSerials] = useState(false);
+  const [isConfirmClearModelSerials, setIsConfirmClearModelSerials] = useState(false);
+  const [isClearingModelSerials, setIsClearingModelSerials] = useState(false);
+  const [confirmDeleteUnitId, setConfirmDeleteUnitId] = useState<string | null>(null);
+  const [deletingUnitId, setDeletingUnitId] = useState<string | null>(null);
+  const [serialActionFeedback, setSerialActionFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   // Add / Edit Product Modal State
   const [isProductModalOpen, setIsProductModalOpen] = useState(false);
@@ -46,7 +83,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onOpenEntry }) => 
   const [brand, setBrand] = useState('');
   const [model, setModel] = useState('');
   const [unit, setUnit] = useState<Product['unit']>('unidad');
-  const [isONT, setIsONT] = useState(true);
+  const [isONT, setIsONT] = useState(false);
   const [costUnitUSD, setCostUnitUSD] = useState(35);
   const [minStock, setMinStock] = useState(5);
   const [shelfLocation, setShelfLocation] = useState('Estante A-1');
@@ -57,6 +94,77 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onOpenEntry }) => 
   const [newCatFilterName, setNewCatFilterName] = useState('');
   const [isAddingCatModal, setIsAddingCatModal] = useState(false);
   const [newCatModalName, setNewCatModalName] = useState('');
+
+  const handleClearAllSerials = async () => {
+    setIsClearingSerials(true);
+    setSerialActionFeedback(null);
+    try {
+      const removedCount = await clearAllONTUnitsStock();
+      setIsConfirmClearSerialsOpen(false);
+      setConfirmDeleteUnitId(null);
+      setSerialActionFeedback({
+        type: 'success',
+        text: `Se eliminaron ${removedCount} registros de Seriales (S/N) y MAC. El stock de equipos serializados quedó en 0.`,
+      });
+    } catch (error) {
+      setSerialActionFeedback({
+        type: 'error',
+        text:
+          error instanceof Error
+            ? `Error al eliminar seriales: ${error.message}`
+            : 'No se pudo completar la eliminación de seriales y MAC en la nube.',
+      });
+    } finally {
+      setIsClearingSerials(false);
+    }
+  };
+
+  const handleDeleteSingleUnit = async (unitId: string, serialNumber: string) => {
+    setDeletingUnitId(unitId);
+    setSerialActionFeedback(null);
+    try {
+      await deleteONTUnit(unitId);
+      setConfirmDeleteUnitId(null);
+      setSerialActionFeedback({
+        type: 'success',
+        text: `Serial ${serialNumber} eliminado del almacén y sincronizado en la nube.`,
+      });
+    } catch (error) {
+      setSerialActionFeedback({
+        type: 'error',
+        text:
+          error instanceof Error
+            ? `Error al eliminar ${serialNumber}: ${error.message}`
+            : `No se pudo eliminar el serial ${serialNumber}.`,
+      });
+    } finally {
+      setDeletingUnitId(null);
+    }
+  };
+
+  const handleClearModelSerials = async (productId: string, productName: string) => {
+    setIsClearingModelSerials(true);
+    setSerialActionFeedback(null);
+    try {
+      const removedCount = await clearProductONTUnitsStock(productId);
+      setIsConfirmClearModelSerials(false);
+      setConfirmDeleteUnitId(null);
+      setSerialActionFeedback({
+        type: 'success',
+        text: `Se eliminaron ${removedCount} seriales y MAC de "${productName}". Su stock quedó en 0.`,
+      });
+    } catch (error) {
+      setSerialActionFeedback({
+        type: 'error',
+        text:
+          error instanceof Error
+            ? `Error al limpiar ${productName}: ${error.message}`
+            : `No se pudieron eliminar los seriales de ${productName}.`,
+      });
+    } finally {
+      setIsClearingModelSerials(false);
+    }
+  };
 
   const getProductLiveStock = (p: Product) => {
     return p.isONT
@@ -181,7 +289,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onOpenEntry }) => 
         costUnitUSD: Number(costUnitUSD),
         minStock: Number(minStock),
         shelfLocation: shelfLocation.trim() || 'Almacén Central',
-        stock: editingProduct.isONT ? editingProduct.stock : Number(initialStock),
+        stock: isONT ? editingProduct.stock : Number(initialStock),
       });
     } else {
       addProduct({
@@ -240,14 +348,24 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onOpenEntry }) => 
         {/* Buscador y combos derecha (Screenshot 3) */}
         <div className="flex flex-wrap items-center gap-2 text-xs flex-1 lg:justify-end">
           <div className="relative flex-1 min-w-[220px] max-w-md">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2 pointer-events-none" />
             <input
               type="text"
               value={merchandiseSearch}
               onChange={(e) => setMerchandiseSearch(e.target.value)}
               placeholder="Buscar por denominación, SKU, marca o serial S/N..."
-              className="w-full bg-white border border-[#94a3b8] pl-8 pr-3 py-1 text-xs text-slate-900 rounded-xs"
+              className="w-full bg-white border border-[#94a3b8] pl-8 pr-7 py-1 text-xs text-slate-900 rounded-xs"
             />
+            {merchandiseSearch && (
+              <button
+                type="button"
+                onClick={() => setMerchandiseSearch('')}
+                className="absolute right-2 top-1 text-slate-500 hover:text-slate-900 text-xs font-bold cursor-pointer"
+                title="Limpiar búsqueda"
+              >
+                ✕
+              </button>
+            )}
           </div>
 
           {activeSubTab === 'catalogo' && (
@@ -482,56 +600,171 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onOpenEntry }) => 
 
       {/* TABLA 2: TRAZABILIDAD DE SERIALES ONT */}
       {activeSubTab === 'seriales' && (
-        <div className="bg-white border border-[#94a3b8] overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead>
-                <tr className="bg-[#f1f0ea] text-slate-800 font-semibold border-b border-[#cbd5e1]">
-                  <th className="py-2 px-3 border-r border-[#cbd5e1]">Serial (S/N)</th>
-                  <th className="py-2 px-3 border-r border-[#cbd5e1]">Dirección MAC</th>
-                  <th className="py-2 px-3 border-r border-[#cbd5e1]">Equipo / Modelo</th>
-                  <th className="py-2 px-3 border-r border-[#cbd5e1]">Estado</th>
-                  <th className="py-2 px-3 border-r border-[#cbd5e1]">Doc. Entrada</th>
-                  <th className="py-2 px-3 border-r border-[#cbd5e1]">Doc. Salida</th>
-                  <th className="py-2 px-3">Receptor / Cliente</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#e5e7eb]">
-                {filteredONTUnits.map((u) => (
-                  <tr key={u.id} className="tpv-row-yellow">
-                    <td className="py-2 px-3 border-r border-[#e5e7eb] font-mono font-bold text-[#0b3c75]">
-                      {u.serialNumber}
-                    </td>
-                    <td className="py-2 px-3 border-r border-[#e5e7eb] font-mono text-slate-700">
-                      {u.macAddress}
-                    </td>
-                    <td className="py-2 px-3 border-r border-[#e5e7eb] font-semibold">
-                      {u.productName}
-                    </td>
-                    <td className="py-2 px-3 border-r border-[#e5e7eb]">
-                      <span
-                        className={`px-2 py-0.5 text-[10px] font-bold border ${
-                          u.status === 'disponible'
-                            ? 'bg-[#dcfce7] border-[#86efac] text-[#166534]'
-                            : u.status === 'danado_devuelto'
-                            ? 'bg-[#fee2e2] border-[#fca5a5] text-[#991b1b]'
-                            : 'bg-[#fef3c7] border-[#fcd34d] text-[#92400e]'
-                        }`}
-                      >
-                        {u.status === 'disponible'
-                          ? 'Disponible'
-                          : u.status === 'danado_devuelto'
-                          ? 'Dañado / Devuelto'
-                          : 'Facturado / Salida'}
-                      </span>
-                    </td>
-                    <td className="py-2 px-3 border-r border-[#e5e7eb] font-mono">{u.entryDocument}</td>
-                    <td className="py-2 px-3 border-r border-[#e5e7eb] font-mono">{u.exitDocument || '—'}</td>
-                    <td className="py-2 px-3">{u.recipient || '—'}</td>
+        <div className="space-y-2">
+          {/* Barra de Resumen y Eliminación Total de Stock S/N & MAC */}
+          <div className="bg-[#f4f3ed] border border-[#94a3b8] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="font-bold text-[#0b3c75]">
+                Total Registrados: <span className="font-mono">{ontUnits.length}</span>
+              </span>
+              <span className="px-2 py-0.5 bg-[#dcfce7] border border-[#86efac] text-[#166534] font-semibold">
+                Disponibles:{' '}
+                <strong className="font-mono">
+                  {ontUnits.filter((u) => u.status === 'disponible').length}
+                </strong>
+              </span>
+              <span className="px-2 py-0.5 bg-[#fef3c7] border border-[#fcd34d] text-[#92400e] font-semibold">
+                Facturados:{' '}
+                <strong className="font-mono">
+                  {ontUnits.filter((u) => u.status === 'instalado_salida').length}
+                </strong>
+              </span>
+              <span className="px-2 py-0.5 bg-[#fee2e2] border border-[#fca5a5] text-[#991b1b] font-semibold">
+                Dañados:{' '}
+                <strong className="font-mono">
+                  {ontUnits.filter((u) => u.status === 'danado_devuelto').length}
+                </strong>
+              </span>
+            </div>
+
+            <button
+              type="button"
+              disabled={ontUnits.length === 0 || isClearingSerials}
+              onClick={() => {
+                setSerialActionFeedback(null);
+                setIsConfirmClearSerialsOpen(true);
+              }}
+              className="px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 border border-[#b91c1c] bg-[#dc2626] hover:bg-[#b91c1c] text-white disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Eliminar Todo el Stock de Seriales y MAC</span>
+            </button>
+          </div>
+
+          {serialActionFeedback && (
+            <div
+              className={`px-3 py-2 border text-xs font-semibold flex items-center justify-between gap-2 ${
+                serialActionFeedback.type === 'success'
+                  ? 'bg-[#dcfce7] border-[#86efac] text-[#166534]'
+                  : 'bg-[#fee2e2] border-[#fca5a5] text-[#991b1b]'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                {serialActionFeedback.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                )}
+                <span>{serialActionFeedback.text}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSerialActionFeedback(null)}
+                className="text-current opacity-75 hover:opacity-100 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          <div className="bg-white border border-[#94a3b8] overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-[#f1f0ea] text-slate-800 font-semibold border-b border-[#cbd5e1]">
+                    <th className="py-2 px-3 border-r border-[#cbd5e1]">Serial (S/N)</th>
+                    <th className="py-2 px-3 border-r border-[#cbd5e1]">Dirección MAC</th>
+                    <th className="py-2 px-3 border-r border-[#cbd5e1]">Equipo / Modelo</th>
+                    <th className="py-2 px-3 border-r border-[#cbd5e1]">Estado</th>
+                    <th className="py-2 px-3 border-r border-[#cbd5e1]">Doc. Entrada</th>
+                    <th className="py-2 px-3 border-r border-[#cbd5e1]">Doc. Salida</th>
+                    <th className="py-2 px-3 border-r border-[#cbd5e1]">Receptor / Cliente</th>
+                    <th className="py-2 px-3 text-center">Acción</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-[#e5e7eb]">
+                  {filteredONTUnits.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-8 text-center text-slate-500">
+                        No hay seriales (S/N) ni direcciones MAC registradas en el almacén.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredONTUnits.map((u) => (
+                      <tr key={u.id} className="tpv-row-yellow">
+                        <td className="py-2 px-3 border-r border-[#e5e7eb] font-mono font-bold text-[#0b3c75]">
+                          {u.serialNumber}
+                        </td>
+                        <td className="py-2 px-3 border-r border-[#e5e7eb] font-mono text-slate-700">
+                          {u.macAddress}
+                        </td>
+                        <td className="py-2 px-3 border-r border-[#e5e7eb] font-semibold">
+                          {u.productName}
+                        </td>
+                        <td className="py-2 px-3 border-r border-[#e5e7eb]">
+                          <span
+                            className={`px-2 py-0.5 text-[10px] font-bold border ${
+                              u.status === 'disponible'
+                                ? 'bg-[#dcfce7] border-[#86efac] text-[#166534]'
+                                : u.status === 'danado_devuelto'
+                                ? 'bg-[#fee2e2] border-[#fca5a5] text-[#991b1b]'
+                                : 'bg-[#fef3c7] border-[#fcd34d] text-[#92400e]'
+                            }`}
+                          >
+                            {u.status === 'disponible'
+                              ? 'Disponible'
+                              : u.status === 'danado_devuelto'
+                              ? 'Dañado / Devuelto'
+                              : 'Facturado / Salida'}
+                          </span>
+                        </td>
+                        <td className="py-2 px-3 border-r border-[#e5e7eb] font-mono">
+                          {u.entryDocument}
+                        </td>
+                        <td className="py-2 px-3 border-r border-[#e5e7eb] font-mono">
+                          {u.exitDocument || '—'}
+                        </td>
+                        <td className="py-2 px-3 border-r border-[#e5e7eb]">
+                          {u.recipient || '—'}
+                        </td>
+                        <td className="py-2 px-3 text-center">
+                          {confirmDeleteUnitId === u.id ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={deletingUnitId === u.id}
+                                onClick={() => handleDeleteSingleUnit(u.id, u.serialNumber)}
+                                className="px-2 py-0.5 text-[10px] font-bold bg-[#dc2626] text-white border border-[#991b1b] cursor-pointer disabled:opacity-50"
+                              >
+                                {deletingUnitId === u.id ? 'Borrando...' : 'Confirmar'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={deletingUnitId === u.id}
+                                onClick={() => setConfirmDeleteUnitId(null)}
+                                className="tpv-btn-bevel px-1.5 py-0.5 text-[10px] font-semibold cursor-pointer"
+                              >
+                                No
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteUnitId(u.id)}
+                              title={`Eliminar S/N ${u.serialNumber}`}
+                              className="tpv-btn-bevel px-2 py-0.5 text-[11px] text-[#b91c1c] hover:bg-[#fee2e2] inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Eliminar</span>
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
@@ -592,7 +825,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onOpenEntry }) => 
                       </td>
                       <td className="py-2 px-3 font-mono text-[10px]">
                         {mov.selectedSerials && mov.selectedSerials.length > 0
-                          ? mov.selectedSerials.map((s) => s.serialNumber).join(', ')
+                          ? mov.selectedSerials
+                              .map((s) =>
+                                s.macAddress && s.macAddress !== 'N/A'
+                                  ? `${s.serialNumber} (MAC: ${s.macAddress})`
+                                  : s.serialNumber
+                              )
+                              .join(', ')
                           : 'A granel'}
                       </td>
                     </tr>
@@ -612,24 +851,61 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onOpenEntry }) => 
               <span>Seriales Disponibles — {inspectedProduct.name} ({inspectedModelONTs.length})</span>
               <button
                 type="button"
-                onClick={() => setSelectedOntModelId(null)}
+                onClick={() => {
+                  setIsConfirmClearModelSerials(false);
+                  setSelectedOntModelId(null);
+                }}
                 className="w-5 h-5 bg-[#e0522b] text-white font-bold flex items-center justify-center cursor-pointer"
               >
                 ✕
               </button>
             </div>
             <div className="p-4 space-y-3 text-xs">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span>
                   Ubicación: <strong>{inspectedProduct.shelfLocation}</strong>
                 </span>
-                <span className="text-[11px] font-semibold text-[#0b3c75] bg-[#eff6ff] border border-[#93c5fd] px-2 py-0.5">
-                  Salidas solo mediante Ventas y Facturación
-                </span>
+                <div className="flex items-center gap-2">
+                  {ontUnits.some((u) => u.productId === inspectedProduct.id) &&
+                    (!isConfirmClearModelSerials ? (
+                      <button
+                        type="button"
+                        onClick={() => setIsConfirmClearModelSerials(true)}
+                        className="px-2.5 py-1 text-[11px] font-bold bg-[#dc2626] hover:bg-[#b91c1c] text-white border border-[#991b1b] flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Eliminar Todos los Seriales y MAC de este Equipo</span>
+                      </button>
+                    ) : (
+                      <div className="flex items-center gap-1 bg-[#fef2f2] border border-[#fca5a5] px-2 py-1">
+                        <span className="text-[11px] font-bold text-[#991b1b]">
+                          ¿Borrar todos ({ontUnits.filter((u) => u.productId === inspectedProduct.id).length})?
+                        </span>
+                        <button
+                          type="button"
+                          disabled={isClearingModelSerials}
+                          onClick={() =>
+                            handleClearModelSerials(inspectedProduct.id, inspectedProduct.name)
+                          }
+                          className="px-2 py-0.5 text-[10px] font-bold bg-[#dc2626] text-white border border-[#991b1b] cursor-pointer disabled:opacity-50"
+                        >
+                          {isClearingModelSerials ? 'Borrando...' : 'Sí, Vaciar'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isClearingModelSerials}
+                          onClick={() => setIsConfirmClearModelSerials(false)}
+                          className="tpv-btn-bevel px-2 py-0.5 text-[10px] font-semibold cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    ))}
+                </div>
               </div>
               <div className="bg-white border border-[#94a3b8] divide-y divide-[#e5e7eb] max-h-72 overflow-y-auto">
                 {inspectedModelONTs.map((ont) => (
-                  <div key={ont.id} className="p-2 flex items-center justify-between">
+                  <div key={ont.id} className="p-2 flex items-center justify-between gap-2">
                     <div>
                       <div className="font-mono font-bold text-[#0b3c75] flex items-center gap-2">
                         <QrCode className="w-3.5 h-3.5" />
@@ -640,9 +916,20 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onOpenEntry }) => 
                         Ingresó: {new Date(ont.entryDate).toLocaleDateString('es-ES')} · Doc: {ont.entryDocument}
                       </div>
                     </div>
-                    <span className="px-2 py-0.5 text-[10px] font-bold bg-[#dcfce7] border border-[#86efac] text-[#166534]">
-                      Disponible
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="px-2 py-0.5 text-[10px] font-bold bg-[#dcfce7] border border-[#86efac] text-[#166534]">
+                        Disponible
+                      </span>
+                      <button
+                        type="button"
+                        disabled={deletingUnitId === ont.id}
+                        onClick={() => handleDeleteSingleUnit(ont.id, ont.serialNumber)}
+                        title={`Eliminar S/N ${ont.serialNumber}`}
+                        className="tpv-btn-bevel px-1.5 py-0.5 text-[10px] text-[#b91c1c] hover:bg-[#fee2e2] cursor-pointer disabled:opacity-50"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
                   </div>
                 ))}
                 {inspectedModelONTs.length === 0 && (
@@ -654,7 +941,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onOpenEntry }) => 
               <div className="flex justify-end">
                 <button
                   type="button"
-                  onClick={() => setSelectedOntModelId(null)}
+                  onClick={() => {
+                    setIsConfirmClearModelSerials(false);
+                    setSelectedOntModelId(null);
+                  }}
                   className="tpv-btn-bevel px-4 py-1 font-semibold cursor-pointer"
                 >
                   Cerrar
@@ -670,7 +960,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onOpenEntry }) => 
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto">
           <div className="bg-[#ece9d8] border-2 border-[#0b3c75] w-full max-w-xl shadow-2xl overflow-hidden">
             <div className="tpv-titlebar px-3 py-1.5 flex items-center justify-between text-xs font-bold">
-              <span>{editingProduct ? 'Editar Artículo' : 'Nuevo Artículo'} - Redsurca S.A.</span>
+              <span>{editingProduct ? 'Editar Artículo' : 'Nuevo Artículo'} - Red Suramerica, C.A. (REDSURCA)</span>
               <button
                 type="button"
                 onClick={() => setIsProductModalOpen(false)}
@@ -711,7 +1001,6 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onOpenEntry }) => 
                     onChange={(e) => {
                       const c = e.target.value as ProductCategory;
                       setCategory(c);
-                      if (!editingProduct) setIsONT(c === 'ONT_CPE');
                     }}
                     className="w-full bg-white border border-[#94a3b8] px-2.5 py-1.5"
                   >
@@ -733,7 +1022,6 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onOpenEntry }) => 
                             if (newCatModalName.trim().length >= 2) {
                               const created = await addCategory(newCatModalName);
                               setCategory(created.id);
-                              if (!editingProduct) setIsONT(created.id === 'ONT_CPE');
                               setIsAddingCatModal(false);
                               setNewCatModalName('');
                             }
@@ -749,7 +1037,6 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onOpenEntry }) => 
                           if (newCatModalName.trim().length < 2) return;
                           const created = await addCategory(newCatModalName);
                           setCategory(created.id);
-                          if (!editingProduct) setIsONT(created.id === 'ONT_CPE');
                           setIsAddingCatModal(false);
                           setNewCatModalName('');
                         }}
@@ -807,6 +1094,37 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onOpenEntry }) => 
                   </select>
                 </div>
               </div>
+              <div className="p-2.5 bg-white border border-[#94a3b8] space-y-1.5">
+                <div className="font-bold text-[#0b3c75] text-xs">
+                  ¿Este producto tiene Serial (S/N) y MAC?
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsONT(false)}
+                    className={`px-2.5 py-1.5 border text-left text-xs font-bold cursor-pointer flex items-center gap-2 ${
+                      !isONT
+                        ? 'bg-[#dcfce7] border-[#15803d] text-[#166534]'
+                        : 'bg-[#f8fafc] border-[#cbd5e1] text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <input type="radio" checked={!isONT} readOnly className="pointer-events-none" />
+                    <span>No (Sin Serial ni MAC — por cantidad)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsONT(true)}
+                    className={`px-2.5 py-1.5 border text-left text-xs font-bold cursor-pointer flex items-center gap-2 ${
+                      isONT
+                        ? 'bg-[#dbeafe] border-[#0b3c75] text-[#0b3c75]'
+                        : 'bg-[#f8fafc] border-[#cbd5e1] text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <input type="radio" checked={isONT} readOnly className="pointer-events-none" />
+                    <span>Sí (Solicitar Serial S/N y MAC)</span>
+                  </button>
+                </div>
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block font-bold mb-1">P. Costo ($)</label>
@@ -862,6 +1180,62 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onOpenEntry }) => 
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* MODAL: CONFIRMAR ELIMINACIÓN TOTAL DE SERIALES Y MAC */}
+      {isConfirmClearSerialsOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="bg-[#ece9d8] border-2 border-[#0b3c75] w-full max-w-md shadow-2xl overflow-hidden">
+            <div className="tpv-titlebar px-3 py-1.5 flex items-center justify-between text-xs font-bold">
+              <span className="flex items-center gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 text-[#fde047]" />
+                Confirmar Eliminación de Stock S/N y MAC
+              </span>
+              <button
+                type="button"
+                disabled={isClearingSerials}
+                onClick={() => setIsConfirmClearSerialsOpen(false)}
+                className="w-5 h-5 bg-[#e0522b] text-white font-bold flex items-center justify-center cursor-pointer disabled:opacity-50"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-4 space-y-3 text-xs text-slate-900">
+              <div className="bg-[#fef2f2] border border-[#fca5a5] p-3 text-[#7f1d1d] space-y-1.5">
+                <p className="font-bold text-sm">
+                  ¿Eliminar todo el stock de Seriales (S/N) y Direcciones MAC?
+                </p>
+                <p>
+                  Se eliminarán permanentemente <strong>{ontUnits.length} registros</strong> de
+                  unidades serializadas tanto en este equipo como en la nube.
+                </p>
+                <p>
+                  El stock de todos los artículos con control S/N &amp; MAC (ONT / CPE / Equipos)
+                  quedará en <strong>0</strong>. Los demás módulos (Ventas, Cuadre de Caja,
+                  Proveedores y Catálogo) no se modificarán.
+                </p>
+              </div>
+              <div className="flex justify-end gap-2 pt-2 border-t border-[#c8c3b4]">
+                <button
+                  type="button"
+                  disabled={isClearingSerials}
+                  onClick={() => setIsConfirmClearSerialsOpen(false)}
+                  className="tpv-btn-bevel px-4 py-1.5 font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={isClearingSerials}
+                  onClick={handleClearAllSerials}
+                  className="px-4 py-1.5 font-bold bg-[#dc2626] hover:bg-[#b91c1c] text-white border border-[#991b1b] flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{isClearingSerials ? 'Eliminando...' : 'Sí, Eliminar Todo el Stock'}</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

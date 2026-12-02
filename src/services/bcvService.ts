@@ -26,11 +26,12 @@ export async function fetchOfficialBCVRate(): Promise<BCVRateResponse> {
 
     const data = await response.json();
     if (data && typeof data.promedio === 'number' && data.promedio > 0) {
+      const roundedPromedio = Math.round((data.promedio + Number.EPSILON) * 100) / 100;
       return {
         moneda: data.moneda || 'USD',
         fuente: 'BCV Oficial',
         nombre: data.nombre || 'Dólar BCV',
-        promedio: data.promedio,
+        promedio: roundedPromedio,
         fechaActualizacion: data.fechaActualizacion || new Date().toISOString(),
       };
     }
