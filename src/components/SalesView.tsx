@@ -669,28 +669,42 @@ export const SalesView: React.FC = () => {
       return;
     }
 
-    // If creating, verify no duplicate exists with the same C.I./RIF
-    if (customerModalMode === 'create') {
-      const dup = knownCustomers.find(
-        (c) => c.idDoc.trim().toUpperCase() === cleanDoc
+    const editingExistingCustomer =
+      customerModalMode === 'edit'
+        ? customers.find(
+            (c) => c.idDoc.trim().toUpperCase() === customer.idDoc.trim().toUpperCase()
+          )
+        : undefined;
+
+    // Verify no duplicate exists with the same C.I./RIF on a different customer
+    const dup =
+      customers.find(
+        (c) =>
+          c.idDoc.trim().toUpperCase() === cleanDoc &&
+          (!editingExistingCustomer || c.id !== editingExistingCustomer.id)
+      ) ||
+      (customerModalMode === 'create'
+        ? knownCustomers.find((c) => c.idDoc.trim().toUpperCase() === cleanDoc)
+        : undefined);
+    if (dup) {
+      setCustomerModalError(
+        `Ya existe otro cliente registrado con C.I./RIF ${dup.idDoc} (${dup.name}).`
       );
-      if (dup) {
-        setCustomerModalError(
-          `Ya existe un cliente registrado con C.I./RIF ${dup.idDoc} (${dup.name}). Puede seleccionarlo directamente.`
-        );
-        return;
-      }
+      return;
     }
 
     setIsSavingCustomer(true);
     try {
-      const saved = await saveCustomer({
-        idDoc: cleanDoc,
-        name: cleanName,
-        phone: customerForm.phone.trim(),
-        email: customerForm.email?.trim() || '',
-        address: customerForm.address?.trim() || '',
-      });
+      const saved = await saveCustomer(
+        {
+          idDoc: cleanDoc,
+          name: cleanName,
+          phone: customerForm.phone.trim(),
+          email: customerForm.email?.trim() || '',
+          address: customerForm.address?.trim() || '',
+        },
+        editingExistingCustomer?.id
+      );
       setIsCustomerModalOpen(false);
       setNotFoundCustomerQuery(null);
       handleSelectExistingCustomer(saved);

@@ -1957,12 +1957,14 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       updatedAt: nowIso,
     };
 
-    setCustomers((prev) => {
-      const others = prev.filter(
+    const nextCustomers = [
+      record,
+      ...customersRef.current.filter(
         (c) => c.id !== docId && (existingId ? true : c.idDoc.trim().toUpperCase() !== cleanIdDoc)
-      );
-      return [record, ...others];
-    });
+      ),
+    ];
+    customersRef.current = nextCustomers;
+    setCustomers(nextCustomers);
 
     await saveCustomerToCloud(record);
     return record;

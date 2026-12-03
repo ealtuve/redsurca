@@ -305,6 +305,20 @@ export const PagosInternetView: React.FC = () => {
     return findCustomerByIdDoc(customers, qrIdDoc);
   }, [isQuickRegisterOpen, qrExistingCustomer, customers, qrIdDoc]);
 
+  // Edit Customer Modal (Modificar Datos del Cliente desde Pagos de Internet)
+  const [editingCustomer, setEditingCustomer] = useState<CustomerRecord | null>(null);
+  const [editIdDoc, setEditIdDoc] = useState<string>('');
+  const [editName, setEditName] = useState<string>('');
+  const [editPhone, setEditPhone] = useState<string>('');
+  const [editEmail, setEditEmail] = useState<string>('');
+  const [editAddress, setEditAddress] = useState<string>('');
+  const [editRegDate, setEditRegDate] = useState<string>(todayStr);
+  const [editCutoffDay, setEditCutoffDay] = useState<string>('10');
+  const [editPlanId, setEditPlanId] = useState<string>(defaultPlan.id);
+  const [editContracts, setEditContracts] = useState<CustomerContract[]>([]);
+  const [isSavingEditClient, setIsSavingEditClient] = useState<boolean>(false);
+  const [editClientError, setEditClientError] = useState<string | null>(null);
+
   // --- SUBTAB 2: PLANES DE INTERNET ---
   const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
   const [planNameInput, setPlanNameInput] = useState<string>('');
@@ -1213,6 +1227,172 @@ export const PagosInternetView: React.FC = () => {
       setQuickClientError(`Error al registrar cliente: ${err?.message || String(err)}`);
     } finally {
       setIsSavingQuickClient(false);
+    }
+  };
+
+  const openEditCustomerModal = (cust: CustomerRecord) => {
+    setEditClientError(null);
+    setEditingCustomer(cust);
+    setEditIdDoc(cust.idDoc || '');
+    setEditName((cust.name || '').toUpperCase());
+    setEditPhone(cust.phone || '');
+    setEditEmail(cust.email || '');
+    setEditAddress(cust.address || '');
+    setEditRegDate(
+      cust.registrationDate || (cust.createdAt ? cust.createdAt.slice(0, 10) : todayStr)
+    );
+    setEditCutoffDay(String(cust.cutoffDay || 10));
+    setEditPlanId(cust.internetPlanId || defaultPlan.id);
+
+    const existingContracts = getCustomerContractsList(cust);
+    if (existingContracts.length > 0) {
+      setEditContracts(
+        existingContracts.map((ct, idx) => ({
+          id: ct.id || `CTR-${idx + 1}`,
+          contractNumber: ct.contractNumber || '',
+          ip: ct.ip || '',
+          mac: ct.mac || '',
+          address: ct.address || (idx === 0 ? cust.address || '' : ''),
+        }))
+      );
+    } else {
+      setEditContracts([
+        {
+          id: `CTR-1-${Date.now().toString(36)}`,
+          contractNumber: cust.contractNumber || '',
+          ip: cust.ip || '',
+          mac: cust.mac || '',
+          address: cust.address || '',
+        },
+      ]);
+    }
+  };
+
+  const handleSaveEditedCustomer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCustomer || isSavingEditClient) return;
+    setEditClientError(null);
+
+    const cleanIdDoc = editIdDoc.trim().toUpperCase();
+    const cleanName = editName.trim().toUpperCase();
+    const cleanPhone = editPhone.trim();
+    const cleanEmail = editEmail.trim();
+    const cleanAddress = editAddress.trim();
+
+    if (cleanIdDoc.length < 3) {
+      setEditClientError('Debe ingresar la Cédula o RIF del cliente (mínimo 3 caracteres).');
+      return;
+    }
+    if (cleanName.length < 2) {
+      setEditClientError('Debe ingresar el Nombre Completo o Razón Social.');
+      return;
+    }
+
+    const otherCustomers = customers.filter((c) => c.id !== editingCustomer.id);
+    const dup = findCustomerByIdDoc(otherCustomers, cleanIdDoc);
+    if (dup) {
+      setEditClientError(
+        `Ya existe otro cliente registrado con la Cédula / RIF "${dup.idDoc}" (${dup.name}).`
+      );
+      return;
+    }
+
+    const cleanedContracts: CustomerContract[] = editContracts.map((ct, idx) => ({
+      id: ct.id || `CTR-${idx + 1}-${Date.now().toString(36)}`,
+      contractNumber: (ct.contractNumber || '').trim(),
+      ip: (ct.ip || '').trim(),
+      mac: (ct.mac || '').trim().toUpperCase(),
+      address: (ct.address || '').trim() || (idx === 0 ? cleanAddress : ''),
+    }));
+
+    if (cleanedContracts.length === 0) {
+      setEditClientError('El cliente debe tener al menos un contrato registrado.');
+      return;
+    }
+
+    const missingCtrIdx = cleanedContracts.findIndex((ct) => !ct.contractNumber);
+    if (missingCtrIdx !== -1) {
+      setEditClientError(
+        `Debe ingresar el Número de Contrato para el Contrato #${missingCtrIdx + 1}.`
+      );
+      return;
+    }
+
+    const seenContracts = new Set<string>();
+    for (const ct of cleanedContracts) {
+      const key = ct.contractNumber.toUpperCase();
+      if (seenContracts.has(key)) {
+        setEditClientError(
+          `El número de contrato "${ct.contractNumber}" está repetido. Cada contrato debe tener un número distinto.`
+        );
+        return;
+      }
+      seenContracts.add(key);
+    }
+
+    const cutoffNum = Math.min(28, Math.max(1, parseInt(editCutoffDay, 10) || 10));
+    const finalRegDate = editRegDate || todayStr;
+    const chosenPlan = availablePlans.find((p) => p.id === editPlanId) || defaultPlan;
+    const primaryRef = cleanedContracts[0];
+    const finalMainAddress = cleanAddress || primaryRef.address || '';
+
+    const prevContracts = getCustomerContractsList(editingCustomer);
+    const prevSelectedIdx = prevContracts.findIndex(
+      (ct) =>
+        ct.contractNumber.trim().toUpperCase() ===
+        (selectedContractNumber || '').trim().toUpperCase()
+    );
+
+    setIsSavingEditClient(true);
+    try {
+      const saved = await saveCustomer(
+        {
+          idDoc: cleanIdDoc,
+          name: cleanName,
+          phone: cleanPhone,
+          email: cleanEmail,
+          address: finalMainAddress,
+          contractNumber: primaryRef.contractNumber,
+          ip: primaryRef.ip,
+          mac: primaryRef.mac,
+          hasMoreContracts: cleanedContracts.length > 1,
+          contracts: cleanedContracts,
+          registrationDate: finalRegDate,
+          cutoffDay: cutoffNum,
+          cutoffDate: computeDefaultCutoffDate(finalRegDate, cutoffNum),
+          internetPlanId: chosenPlan.id,
+          internetPlanName: chosenPlan.name,
+          internetServiceStatus: evaluateCustomerServiceStatus({
+            ...editingCustomer,
+            registrationDate: finalRegDate,
+            cutoffDay: cutoffNum,
+          }),
+          ...(editingCustomer.lastPaidMonth
+            ? { lastPaidMonth: editingCustomer.lastPaidMonth }
+            : {}),
+        },
+        editingCustomer.id
+      );
+
+      if (selectedCustomerId === saved.id) {
+        const nextContractNum =
+          (prevSelectedIdx >= 0 && cleanedContracts[prevSelectedIdx]?.contractNumber) ||
+          cleanedContracts[0]?.contractNumber ||
+          '';
+        setSelectedContractNumber(nextContractNum);
+      }
+      if (blockedActiveNotice?.customer.id === saved.id) {
+        setBlockedActiveNotice({ ...blockedActiveNotice, customer: saved });
+      }
+
+      setEditingCustomer(null);
+      setFeedbackSuccess(
+        `Datos del cliente "${saved.name}" (${saved.idDoc}) actualizados correctamente.`
+      );
+    } catch (err: any) {
+      setEditClientError(`Error al actualizar datos del cliente: ${err?.message || String(err)}`);
+    } finally {
+      setIsSavingEditClient(false);
     }
   };
 
@@ -2647,6 +2827,14 @@ export const PagosInternetView: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  onClick={() => openEditCustomerModal(blockedActiveNotice.customer)}
+                  className="tpv-btn-bevel px-3.5 py-1.5 font-bold text-[#0b3c75] flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  <span>Modificar Datos</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => openCustomerStatusView(blockedActiveNotice.customer)}
                   className="tpv-btn-bevel px-3.5 py-1.5 font-bold text-[#0b3c75] flex items-center gap-1.5 cursor-pointer"
                 >
@@ -2767,6 +2955,15 @@ export const PagosInternetView: React.FC = () => {
                           <span>{isAdvanceMode ? 'Salir Adelanto' : 'Adelantar ($)'}</span>
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => openEditCustomerModal(selectedCustomer)}
+                        className="tpv-btn-bevel px-2.5 py-1 text-[11px] font-bold text-[#0b3c75] flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                        title="Modificar nombre, cédula, teléfono, dirección o contratos de este cliente"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>Modificar Datos</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => openCustomerStatusView(selectedCustomer)}
@@ -4201,6 +4398,15 @@ export const PagosInternetView: React.FC = () => {
                         >
                           <FastForward className="w-3 h-3" />
                           <span>Adelantar Meses ($)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditCustomerModal(c)}
+                          className="tpv-btn-bevel px-2.5 py-1 text-[11px] font-bold text-[#0b3c75] flex items-center gap-1 cursor-pointer"
+                          title="Modificar datos personales o contratos del cliente"
+                        >
+                          <Edit3 className="w-3 h-3" />
+                          <span>Modificar Datos</span>
                         </button>
                         <button
                           type="button"
@@ -5872,7 +6078,7 @@ export const PagosInternetView: React.FC = () => {
                         <span> · Dir. registrada: {qrMatchedExistingCustomer.address}</span>
                       )}
                     </div>
-                    <div className="flex items-center gap-2 pt-0.5">
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
                       <button
                         type="button"
                         onClick={() => handleAcceptQrAddContract(qrMatchedExistingCustomer)}
@@ -5880,6 +6086,20 @@ export const PagosInternetView: React.FC = () => {
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>Sí, crear otro contrato</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const targetCust = qrMatchedExistingCustomer;
+                          setIsQuickRegisterOpen(false);
+                          setQrExistingCustomer(null);
+                          setQrDismissedMatchId(null);
+                          openEditCustomerModal(targetCust);
+                        }}
+                        className="tpv-btn-bevel px-3 py-1.5 text-xs font-bold text-[#0b3c75] flex items-center gap-1 cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>Modificar datos</span>
                       </button>
                       <button
                         type="button"
@@ -6115,6 +6335,296 @@ export const PagosInternetView: React.FC = () => {
                     : qrExistingCustomer
                     ? 'Guardar Nuevo Contrato y Cobrar'
                     : 'Guardar Cliente y Cobrar'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ============================================================
+          MODAL MODIFICAR DATOS DEL CLIENTE Y SUS CONTRATOS
+         ============================================================ */}
+      {editingCustomer && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3">
+          <form
+            onSubmit={handleSaveEditedCustomer}
+            className="bg-[#ece9d8] border-2 border-[#0b3c75] w-full max-w-2xl shadow-2xl overflow-hidden"
+          >
+            <div className="tpv-titlebar px-3 py-2 flex items-center justify-between text-xs font-bold text-white">
+              <span className="flex items-center gap-1.5">
+                <Edit3 className="w-3.5 h-3.5" />
+                <span>Modificar Datos del Cliente — {editingCustomer.name}</span>
+              </span>
+              <button
+                type="button"
+                disabled={isSavingEditClient}
+                onClick={() => setEditingCustomer(null)}
+                className="w-5 h-5 bg-[#e0522b] text-white font-bold flex items-center justify-center cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-4 space-y-3 text-xs max-h-[85vh] overflow-y-auto">
+              {editClientError && (
+                <div className="p-2 bg-[#fee2e2] border border-[#dc2626] text-[#991b1b] font-bold">
+                  {editClientError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-bold mb-0.5">
+                    Cédula / RIF <span className="text-red-600">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editIdDoc}
+                    onChange={(e) => setEditIdDoc(e.target.value.toUpperCase())}
+                    placeholder="Ej. V-18456789"
+                    className={`w-full px-2.5 py-1 font-mono font-bold uppercase ${EDITABLE_INPUT_CLASS}`}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold mb-0.5">
+                    Nombre Completo / Razón Social <span className="text-red-600">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value.toUpperCase())}
+                    placeholder="NOMBRE DEL CLIENTE"
+                    className={`w-full px-2.5 py-1 font-semibold uppercase ${EDITABLE_INPUT_CLASS}`}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold mb-0.5">Teléfono</label>
+                  <input
+                    type="text"
+                    value={editPhone}
+                    onChange={(e) => setEditPhone(e.target.value)}
+                    placeholder="Ej. 0414-1234567"
+                    className={`w-full px-2.5 py-1 font-mono ${EDITABLE_INPUT_CLASS}`}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold mb-0.5">Correo Electrónico</label>
+                  <input
+                    type="email"
+                    value={editEmail}
+                    onChange={(e) => setEditEmail(e.target.value)}
+                    placeholder="correo@cliente.com"
+                    className={`w-full px-2.5 py-1 ${EDITABLE_INPUT_CLASS}`}
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-bold mb-0.5">Dirección Principal</label>
+                  <input
+                    type="text"
+                    value={editAddress}
+                    onChange={(e) => setEditAddress(e.target.value)}
+                    placeholder="Dirección completa de instalación"
+                    className={`w-full px-2.5 py-1 font-semibold ${EDITABLE_INPUT_CLASS}`}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold mb-0.5">
+                    Plan de Internet Suscrito
+                  </label>
+                  <select
+                    value={editPlanId}
+                    onChange={(e) => setEditPlanId(e.target.value)}
+                    className={`w-full px-2 py-1 font-semibold ${EDITABLE_INPUT_CLASS}`}
+                  >
+                    {availablePlans.map((pl) => {
+                      const totUSD = round2(pl.priceUSD * (1 + (pl.taxRate ?? 0.16)));
+                      const totBs = round2(totUSD * exchangeRate);
+                      return (
+                        <option key={pl.id} value={pl.id}>
+                          {pl.name} — Bs.{' '}
+                          {totBs.toLocaleString('es-VE', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}{' '}
+                          (${totUSD.toFixed(2)})
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-bold mb-0.5">
+                      Fecha Inscripción
+                    </label>
+                    <input
+                      type="date"
+                      value={editRegDate}
+                      onChange={(e) => setEditRegDate(e.target.value)}
+                      className={`w-full px-2 py-1 font-mono ${EDITABLE_INPUT_CLASS}`}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold mb-0.5">Día de Corte</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={28}
+                      value={editCutoffDay}
+                      onChange={(e) => setEditCutoffDay(e.target.value)}
+                      className={`w-full px-2 py-1 font-mono font-bold ${EDITABLE_INPUT_CLASS}`}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* CONTRATOS DEL CLIENTE (EDITABLES) */}
+              <div className="border-t border-[#c8c3b4] pt-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-extrabold text-[#0b3c75] flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5" />
+                    <span>Contratos del Cliente ({editContracts.length})</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditContracts((prev) => [
+                        ...prev,
+                        {
+                          id: `CTR-${prev.length + 1}-${Date.now().toString(36)}`,
+                          contractNumber: '',
+                          ip: '',
+                          mac: '',
+                          address: '',
+                        },
+                      ])
+                    }
+                    className="tpv-btn-bevel px-2.5 py-1 text-[11px] font-bold text-[#0b3c75] flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Agregar Contrato</span>
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  {editContracts.map((ct, idx) => (
+                    <div
+                      key={ct.id || idx}
+                      className="bg-white border border-[#94a3b8] p-2.5 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-extrabold text-[#0b3c75]">
+                          Contrato #{idx + 1}
+                        </span>
+                        {editContracts.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditContracts((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="tpv-btn-bevel px-2 py-0.5 text-[10px] font-bold text-[#b91c1c] flex items-center gap-1 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Quitar</span>
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
+                            N° de Contrato <span className="text-red-600">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={ct.contractNumber}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setEditContracts((prev) =>
+                                prev.map((item, i) =>
+                                  i === idx ? { ...item, contractNumber: val } : item
+                                )
+                              );
+                            }}
+                            placeholder="Ej. CTR-00120"
+                            className={`w-full px-2 py-1 font-mono font-bold ${EDITABLE_INPUT_CLASS}`}
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
+                            Dirección IP
+                          </label>
+                          <input
+                            type="text"
+                            value={ct.ip}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setEditContracts((prev) =>
+                                prev.map((item, i) => (i === idx ? { ...item, ip: val } : item))
+                              );
+                            }}
+                            placeholder="192.168.x.x"
+                            className={`w-full px-2 py-1 font-mono ${EDITABLE_INPUT_CLASS}`}
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
+                            Dirección MAC
+                          </label>
+                          <input
+                            type="text"
+                            value={ct.mac}
+                            onChange={(e) => {
+                              const val = e.target.value.toUpperCase();
+                              setEditContracts((prev) =>
+                                prev.map((item, i) => (i === idx ? { ...item, mac: val } : item))
+                              );
+                            }}
+                            placeholder="AA:BB:CC:11:22:33"
+                            className={`w-full px-2 py-1 font-mono uppercase ${EDITABLE_INPUT_CLASS}`}
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
+                          Dirección de este Contrato
+                        </label>
+                        <input
+                          type="text"
+                          value={ct.address || ''}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setEditContracts((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, address: val } : item))
+                            );
+                          }}
+                          placeholder="Dirección de instalación del contrato"
+                          className={`w-full px-2 py-1 ${EDITABLE_INPUT_CLASS}`}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-[#c8c3b4]">
+                <button
+                  type="button"
+                  disabled={isSavingEditClient}
+                  onClick={() => setEditingCustomer(null)}
+                  className="tpv-btn-bevel px-4 py-1.5 font-semibold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingEditClient}
+                  className="tpv-btn-primary px-5 py-1.5 font-bold cursor-pointer disabled:opacity-60"
+                >
+                  {isSavingEditClient ? 'Guardando...' : 'Guardar Cambios'}
                 </button>
               </div>
             </div>
