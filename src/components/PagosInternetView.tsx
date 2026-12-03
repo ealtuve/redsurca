@@ -37,9 +37,11 @@ import {
   InternetServiceStatus,
   InternetSplitPayment,
 } from '../types/inventory';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 
 type SubTab =
   | 'pago'
+  | 'reporte_fechas'
   | 'adelantos'
   | 'estado_cliente'
   | 'gestion_pagos'
@@ -47,6 +49,8 @@ type SubTab =
   | 'pagados'
   | 'cortados'
   | 'por_cobrar';
+type DateReportPreset = 'hoy' | 'mes_actual' | 'personalizado';
+type DateReportDetailTab = 'pagados' | 'por_pagar' | 'adelantados';
 type PaymentMgmtCategory = 'all' | 'pagados' | 'adelantados' | 'pendientes';
 type ClientListFilter = null | 'all' | 'pending_cut' | 'abono' | 'active';
 
@@ -92,6 +96,27 @@ const formatMonthLabel = (ym: string, short = false): string => {
   const mo = parseInt(parts[1], 10);
   if (!Number.isFinite(mo) || mo < 1 || mo > 12) return ym;
   return `${short ? MONTH_SHORT_ES[mo - 1] : MONTH_NAMES_ES[mo - 1]} ${yr}`;
+};
+
+const formatDateShortEs = (ymd: string): string => {
+  const clean = (ymd || '').slice(0, 10);
+  const parts = clean.split('-');
+  if (parts.length !== 3) return clean || '—';
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
+};
+
+const getPaymentDateYmd = (p: InternetPayment): string => {
+  const raw = (p.date || p.createdAt || '').trim();
+  if (!raw) return '';
+  if (raw.includes('T')) {
+    const dt = new Date(raw);
+    if (!Number.isNaN(dt.getTime())) {
+      return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(
+        dt.getDate()
+      ).padStart(2, '0')}`;
+    }
+  }
+  return raw.slice(0, 10);
 };
 
 const getNextMonthsList = (baseYm: string, count: number = 12): string[] => {
@@ -175,6 +200,8 @@ export const PagosInternetView: React.FC = () => {
     customers,
     sales,
     saveCustomer,
+    getCustomerMovementsSummary,
+    deleteCustomer,
     internetPlans,
     saveInternetPlan,
     deleteInternetPlan,
@@ -202,6 +229,14 @@ export const PagosInternetView: React.FC = () => {
     ).padStart(2, '0')}`;
   }, []);
   const currentMonthStr = useMemo(() => todayStr.slice(0, 7), [todayStr]);
+  const currentMonthStartStr = useMemo(() => `${currentMonthStr}-01`, [currentMonthStr]);
+  const currentMonthEndStr = useMemo(() => {
+    const [yStr, mStr] = currentMonthStr.split('-');
+    const y = parseInt(yStr, 10) || new Date().getFullYear();
+    const m = parseInt(mStr, 10) || new Date().getMonth() + 1;
+    const lastDay = new Date(y, m, 0).getDate();
+    return `${y}-${String(m).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+  }, [currentMonthStr]);
   const upcomingMonths = useMemo(() => getNextMonthsList(currentMonthStr, 12), [currentMonthStr]);
 
   const [subTab, setSubTab] = useState<SubTab>('pago');
@@ -318,6 +353,8 @@ export const PagosInternetView: React.FC = () => {
   const [editContracts, setEditContracts] = useState<CustomerContract[]>([]);
   const [isSavingEditClient, setIsSavingEditClient] = useState<boolean>(false);
   const [editClientError, setEditClientError] = useState<string | null>(null);
+  const [customerToDelete, setCustomerToDelete] = useState<CustomerRecord | null>(null);
+  const [isDeletingCustomer, setIsDeletingCustomer] = useState<boolean>(false);
 
   // --- SUBTAB 2: PLANES DE INTERNET ---
   const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
@@ -335,6 +372,13 @@ export const PagosInternetView: React.FC = () => {
   const [reportSearch, setReportSearch] = useState<string>('');
   const [paymentToDelete, setPaymentToDelete] = useState<InternetPayment | null>(null);
   const [isRunningCutoff, setIsRunningCutoff] = useState<boolean>(false);
+
+  // --- REPORTE POR FECHAS (HOY / MES EN CURSO / RANGO DESDE-HASTA) ---
+  const [dateReportPreset, setDateReportPreset] = useState<DateReportPreset>('mes_actual');
+  const [dateReportFrom, setDateReportFrom] = useState<string>(currentMonthStartStr);
+  const [dateReportTo, setDateReportTo] = useState<string>(currentMonthEndStr);
+  const [dateReportTab, setDateReportTab] = useState<DateReportDetailTab>('pagados');
+  const [dateReportSearch, setDateReportSearch] = useState<string>('');
 
   const effectiveRate = useMemo(() => {
     if (useLiveRate) return exchangeRate > 0 ? round2(exchangeRate) : 1;
@@ -1396,6 +1440,50 @@ export const PagosInternetView: React.FC = () => {
     }
   };
 
+  const handleConfirmDeleteCustomer = async () => {
+    if (!customerToDelete || isDeletingCustomer) return;
+    const movSummary = getCustomerMovementsSummary(customerToDelete);
+    if (!movSummary.canDelete) {
+      setFeedbackError(movSummary.reason);
+      setCustomerToDelete(null);
+      return;
+    }
+    setIsDeletingCustomer(true);
+    setFeedbackError(null);
+    setFeedbackSuccess(null);
+    try {
+      const deletedId = customerToDelete.id;
+      const deletedName = customerToDelete.name;
+      const deletedDoc = customerToDelete.idDoc;
+      await deleteCustomer(deletedId);
+      if (selectedCustomerId === deletedId) {
+        setSelectedCustomerId('');
+        setSelectedContractNumber('');
+        setClientSearch('');
+        setIsAdvanceMode(false);
+        setSettlingCredit(null);
+      }
+      if (inspectedCustomerId === deletedId) {
+        setInspectedCustomerId('');
+      }
+      if (blockedActiveNotice?.customer.id === deletedId) {
+        setBlockedActiveNotice(null);
+      }
+      if (editingCustomer?.id === deletedId) {
+        setEditingCustomer(null);
+      }
+      setCustomerToDelete(null);
+      setFeedbackSuccess(
+        `Cliente "${deletedName}" (${deletedDoc}) eliminado permanentemente (no tenía movimientos registrados).`
+      );
+    } catch (err: any) {
+      setFeedbackError(err?.message || `No se pudo eliminar el cliente: ${String(err)}`);
+      setCustomerToDelete(null);
+    } finally {
+      setIsDeletingCustomer(false);
+    }
+  };
+
   const handleSubmitPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmittingPayment) return;
@@ -1969,6 +2057,258 @@ export const PagosInternetView: React.FC = () => {
     [subscribersClassified.accountsReceivable]
   );
 
+  // --- REPORTE POR FECHAS (PAGADOS, POR PAGAR Y ADELANTADOS) ---
+  const applyDateReportPreset = (preset: DateReportPreset) => {
+    setDateReportPreset(preset);
+    if (preset === 'hoy') {
+      setDateReportFrom(todayStr);
+      setDateReportTo(todayStr);
+    } else if (preset === 'mes_actual') {
+      setDateReportFrom(currentMonthStartStr);
+      setDateReportTo(currentMonthEndStr);
+    }
+  };
+
+  const dateRangeReport = useMemo(() => {
+    let rangeFrom = (dateReportFrom || todayStr).slice(0, 10);
+    let rangeTo = (dateReportTo || todayStr).slice(0, 10);
+    if (rangeFrom > rangeTo) {
+      const tmp = rangeFrom;
+      rangeFrom = rangeTo;
+      rangeTo = tmp;
+    }
+    const targetMonth = rangeTo.slice(0, 7) || currentMonthStr;
+
+    const paymentsInRange = internetPayments
+      .filter((p) => {
+        const ymd = getPaymentDateYmd(p);
+        return Boolean(ymd && ymd >= rangeFrom && ymd <= rangeTo);
+      })
+      .sort((a, b) => (b.date || b.createdAt || '').localeCompare(a.date || a.createdAt || ''));
+
+    const paidPayments: InternetPayment[] = [];
+    const advancePayments: InternetPayment[] = [];
+    const creditPaymentsInRange: InternetPayment[] = [];
+
+    const paidCustomerKeys = new Set<string>();
+    const advanceCustomerKeys = new Set<string>();
+
+    const methodTotals = {
+      usdCash: 0,
+      usdZelle: 0,
+      usdUsdt: 0,
+      bsCash: 0,
+      bsTransfer: 0,
+      bsPos: 0,
+      totalUSD: 0,
+      totalBs: 0,
+    };
+
+    let paidTotalUSD = 0;
+    let paidTotalBs = 0;
+    let advanceTotalUSD = 0;
+    let advanceTotalBs = 0;
+
+    for (const p of paymentsInRange) {
+      const ymd = getPaymentDateYmd(p);
+      const payMonth = ymd.slice(0, 7) || currentMonthStr;
+      const custKey =
+        p.customerId ||
+        `DOC:${(p.customerIdDoc || '').trim().toUpperCase()}` ||
+        `NAME:${(p.customerName || '').trim().toUpperCase()}`;
+
+      const sp = p.splitPayment;
+      methodTotals.usdCash = round2(methodTotals.usdCash + (sp?.usdCash || 0));
+      methodTotals.usdZelle = round2(methodTotals.usdZelle + (sp?.usdZelle || 0));
+      methodTotals.usdUsdt = round2(methodTotals.usdUsdt + (sp?.usdUsdt || 0));
+      methodTotals.bsCash = round2(methodTotals.bsCash + (sp?.bsCash || 0));
+      methodTotals.bsTransfer = round2(methodTotals.bsTransfer + (sp?.bsTransfer || 0));
+      methodTotals.bsPos = round2(methodTotals.bsPos + (sp?.bsPos || 0));
+      methodTotals.totalUSD = round2(methodTotals.totalUSD + (p.paidUSD || 0));
+      methodTotals.totalBs = round2(methodTotals.totalBs + (p.paidBs || 0));
+
+      if (p.status === 'PAGADO') {
+        const isAdv =
+          Boolean(p.isAdvancePayment) ||
+          Boolean(p.billingMonth && p.billingMonth > payMonth);
+        if (isAdv) {
+          advancePayments.push(p);
+          advanceCustomerKeys.add(custKey);
+          advanceTotalUSD = round2(advanceTotalUSD + (p.paidUSD || 0));
+          advanceTotalBs = round2(advanceTotalBs + (p.paidBs || 0));
+        } else {
+          paidPayments.push(p);
+          paidCustomerKeys.add(custKey);
+          paidTotalUSD = round2(paidTotalUSD + (p.paidUSD || 0));
+          paidTotalBs = round2(paidTotalBs + (p.paidBs || 0));
+        }
+      } else if (p.status === 'ABONO_CREDITO') {
+        creditPaymentsInRange.push(p);
+      }
+    }
+
+    // Por Pagar: clientes registrados hasta rangeTo que no tienen pago PAGADO del mes objetivo (targetMonth)
+    // o que tienen algún abono/saldo pendiente (ABONO_CREDITO)
+    interface PendingCustomerReportRow {
+      customer: CustomerRecord;
+      statusKind: 'PENDIENTE' | 'CORTADO' | 'ABONO';
+      pendingContracts: string[];
+      totalContracts: number;
+      openCredits: InternetPayment[];
+      openCreditRemainingUSD: number;
+      openCreditRemainingBs: number;
+      planName: string;
+    }
+
+    const pendingRows: PendingCustomerReportRow[] = [];
+    let pendingOnlyCount = 0;
+    let cutOnlyCount = 0;
+    let abonoCount = 0;
+
+    for (const c of customers) {
+      const regYmd = (c.registrationDate || c.createdAt || '').slice(0, 10);
+      if (regYmd && regYmd > rangeTo) continue;
+
+      const normDoc = (c.idDoc || '').trim().toUpperCase();
+      const custPayments = internetPayments.filter(
+        (p) =>
+          p.customerId === c.id ||
+          (normDoc && (p.customerIdDoc || '').trim().toUpperCase() === normDoc)
+      );
+
+      const openCredits = custPayments.filter(
+        (p) => p.status === 'ABONO_CREDITO' && p.remainingUSD > 0.01
+      );
+
+      const contracts = getCustomerContractsList(c);
+      let pendingContracts: string[] = [];
+
+      if (contracts.length > 0) {
+        for (const ct of contracts) {
+          const normCtr = (ct.contractNumber || '').trim().toUpperCase();
+          const hasPaidTarget = custPayments.some(
+            (p) =>
+              p.status === 'PAGADO' &&
+              (p.billingMonth || '') === targetMonth &&
+              (!normCtr ||
+                !(p.contractNumber || '').trim() ||
+                (p.contractNumber || '').trim().toUpperCase() === normCtr)
+          );
+          if (!hasPaidTarget) {
+            pendingContracts.push(ct.contractNumber || 'Sin contrato');
+          }
+        }
+      } else {
+        const hasPaidTarget = custPayments.some(
+          (p) => p.status === 'PAGADO' && (p.billingMonth || '') === targetMonth
+        );
+        if (!hasPaidTarget) {
+          pendingContracts = ['Sin contrato'];
+        }
+      }
+
+      if (pendingContracts.length === 0 && openCredits.length === 0) continue;
+
+      const openCreditRemainingUSD = round2(
+        openCredits.reduce((acc, cr) => acc + (cr.remainingUSD || 0), 0)
+      );
+      const openCreditRemainingBs = round2(
+        openCredits.reduce((acc, cr) => acc + (cr.remainingBs || 0), 0)
+      );
+
+      let statusKind: 'PENDIENTE' | 'CORTADO' | 'ABONO' = 'PENDIENTE';
+      if (openCredits.length > 0) {
+        statusKind = 'ABONO';
+        abonoCount += 1;
+      } else {
+        const svcStatus = evaluateCustomerServiceStatus(c);
+        if (svcStatus === 'CORTADO' || targetMonth < currentMonthStr) {
+          statusKind = 'CORTADO';
+          cutOnlyCount += 1;
+        } else {
+          statusKind = 'PENDIENTE';
+          pendingOnlyCount += 1;
+        }
+      }
+
+      pendingRows.push({
+        customer: c,
+        statusKind,
+        pendingContracts,
+        totalContracts: Math.max(contracts.length, 1),
+        openCredits,
+        openCreditRemainingUSD,
+        openCreditRemainingBs,
+        planName: c.internetPlanName || defaultPlan.name,
+      });
+    }
+
+    pendingRows.sort((a, b) => {
+      const order = { ABONO: 0, CORTADO: 1, PENDIENTE: 2 };
+      if (order[a.statusKind] !== order[b.statusKind]) {
+        return order[a.statusKind] - order[b.statusKind];
+      }
+      return (a.customer.name || '').localeCompare(b.customer.name || '');
+    });
+
+    const q = dateReportSearch.trim().toLowerCase();
+    const matchPayment = (p: InternetPayment) => {
+      if (!q) return true;
+      return (
+        (p.customerName || '').toLowerCase().includes(q) ||
+        (p.customerIdDoc || '').toLowerCase().includes(q) ||
+        (p.contractNumber || '').toLowerCase().includes(q) ||
+        (p.receiptNumber || '').toLowerCase().includes(q) ||
+        (p.customerPhone || '').toLowerCase().includes(q) ||
+        formatMonthLabel(p.billingMonth, false).toLowerCase().includes(q)
+      );
+    };
+    const matchPendingRow = (row: PendingCustomerReportRow) => {
+      if (!q) return true;
+      return (
+        (row.customer.name || '').toLowerCase().includes(q) ||
+        (row.customer.idDoc || '').toLowerCase().includes(q) ||
+        (row.customer.phone || '').toLowerCase().includes(q) ||
+        row.pendingContracts.some((ct) => ct.toLowerCase().includes(q)) ||
+        row.statusKind.toLowerCase().includes(q)
+      );
+    };
+
+    return {
+      rangeFrom,
+      rangeTo,
+      targetMonth,
+      paidPayments,
+      filteredPaidPayments: paidPayments.filter(matchPayment),
+      paidUniqueCustomersCount: paidCustomerKeys.size,
+      paidTotalUSD,
+      paidTotalBs,
+      advancePayments,
+      filteredAdvancePayments: advancePayments.filter(matchPayment),
+      advanceUniqueCustomersCount: advanceCustomerKeys.size,
+      advanceTotalUSD,
+      advanceTotalBs,
+      creditPaymentsInRange,
+      pendingRows,
+      filteredPendingRows: pendingRows.filter(matchPendingRow),
+      pendingOnlyCount,
+      cutOnlyCount,
+      abonoCount,
+      methodTotals,
+      totalReceiptsInRange: paymentsInRange.length,
+    };
+  }, [
+    dateReportFrom,
+    dateReportTo,
+    dateReportSearch,
+    todayStr,
+    currentMonthStr,
+    internetPayments,
+    customers,
+    evaluateCustomerServiceStatus,
+    defaultPlan.name,
+  ]);
+
   const exportCsv = (filename: string, headers: string[], rows: string[][]) => {
     const esc = (v: string) => {
       const s = String(v ?? '');
@@ -2417,6 +2757,17 @@ export const PagosInternetView: React.FC = () => {
           >
             <CreditCard className="w-3.5 h-3.5" />
             <span>Cobro de Internet</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSubTab('reporte_fechas')}
+            className={`px-3 py-1.5 font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+              subTab === 'reporte_fechas' ? 'tpv-btn-active' : 'tpv-btn-bevel text-[#0b3c75]'
+            }`}
+          >
+            <Calendar className="w-3.5 h-3.5" />
+            <span>Reporte por Fechas</span>
           </button>
 
           <button
@@ -2964,6 +3315,17 @@ export const PagosInternetView: React.FC = () => {
                         <Edit3 className="w-3.5 h-3.5" />
                         <span>Modificar Datos</span>
                       </button>
+                      {getCustomerMovementsSummary(selectedCustomer).canDelete && (
+                        <button
+                          type="button"
+                          onClick={() => setCustomerToDelete(selectedCustomer)}
+                          className="tpv-btn-bevel px-2.5 py-1 text-[11px] font-bold text-[#b91c1c] flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                          title="Eliminar cliente (sin movimientos registrados)"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Eliminar</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => openCustomerStatusView(selectedCustomer)}
@@ -4408,6 +4770,33 @@ export const PagosInternetView: React.FC = () => {
                           <Edit3 className="w-3 h-3" />
                           <span>Modificar Datos</span>
                         </button>
+                        {(() => {
+                          const movSummary = getCustomerMovementsSummary(c);
+                          return (
+                            <button
+                              type="button"
+                              disabled={!movSummary.canDelete}
+                              onClick={() => {
+                                if (movSummary.canDelete) {
+                                  setCustomerToDelete(c);
+                                }
+                              }}
+                              className={`tpv-btn-bevel px-2.5 py-1 text-[11px] font-bold flex items-center gap-1 ${
+                                movSummary.canDelete
+                                  ? 'text-[#b91c1c] cursor-pointer'
+                                  : 'text-slate-400 opacity-55 cursor-not-allowed'
+                              }`}
+                              title={
+                                movSummary.canDelete
+                                  ? 'Eliminar cliente (sin movimientos registrados)'
+                                  : movSummary.reason
+                              }
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Eliminar Cliente</span>
+                            </button>
+                          );
+                        })()}
                         <button
                           type="button"
                           onClick={() =>
@@ -5340,6 +5729,713 @@ export const PagosInternetView: React.FC = () => {
                 </tbody>
               </table>
             </div>
+          </div>
+        );
+      })()}
+
+      {/* ============================================================
+          REPORTE POR FECHAS: PAGADOS, POR PAGAR Y ADELANTADOS
+          (HOY / MES EN CURSO / RANGO FECHA INICIO -> FECHA FIN)
+         ============================================================ */}
+      {subTab === 'reporte_fechas' && (() => {
+        const rep = dateRangeReport;
+        const periodLabel =
+          rep.rangeFrom === rep.rangeTo
+            ? `Día ${formatDateShortEs(rep.rangeFrom)}`
+            : `Del ${formatDateShortEs(rep.rangeFrom)} al ${formatDateShortEs(rep.rangeTo)}`;
+
+        const formatMethodsSummary = (p: InternetPayment): string => {
+          const sp = p.splitPayment;
+          const parts: string[] = [];
+          if ((sp?.usdCash || 0) > 0) parts.push(`$ Efec. ${sp.usdCash.toFixed(2)}`);
+          if ((sp?.usdZelle || 0) > 0) parts.push(`Zelle $${sp.usdZelle.toFixed(2)}`);
+          if ((sp?.usdUsdt || 0) > 0) parts.push(`USDT $${sp.usdUsdt.toFixed(2)}`);
+          if ((sp?.bsCash || 0) > 0) parts.push(`Bs Efec. ${sp.bsCash.toFixed(2)}`);
+          if ((sp?.bsTransfer || 0) > 0) parts.push(`Transf/PM Bs ${sp.bsTransfer.toFixed(2)}`);
+          if ((sp?.bsPos || 0) > 0) parts.push(`POS Bs ${sp.bsPos.toFixed(2)}`);
+          return parts.length > 0 ? parts.join(' + ') : 'Registrado';
+        };
+
+        const findCustomerForPayment = (p: InternetPayment): CustomerRecord | undefined => {
+          const normDoc = (p.customerIdDoc || '').trim().toUpperCase();
+          return customers.find(
+            (c) =>
+              c.id === p.customerId ||
+              (normDoc && (c.idDoc || '').trim().toUpperCase() === normDoc)
+          );
+        };
+
+        const handleExportDateReportCsv = () => {
+          const rangeSlug = `${rep.rangeFrom}_a_${rep.rangeTo}`;
+          if (dateReportTab === 'pagados') {
+            exportCsv(
+              `pagos_internet_pagados_${rangeSlug}`,
+              [
+                'Fecha Pago',
+                'Recibo',
+                'Cliente',
+                'Cédula / RIF',
+                'Teléfono',
+                'Contrato',
+                'Mes Facturado',
+                'Métodos de Pago',
+                'Total Pagado USD',
+                'Total Pagado Bs',
+                'Cajero',
+              ],
+              rep.filteredPaidPayments.map((p) => [
+                getPaymentDateYmd(p),
+                p.receiptNumber,
+                p.customerName,
+                p.customerIdDoc,
+                p.customerPhone || '',
+                p.contractNumber || '',
+                p.billingMonth,
+                formatMethodsSummary(p),
+                (p.paidUSD || 0).toFixed(2),
+                (p.paidBs || 0).toFixed(2),
+                p.operatorName || '',
+              ])
+            );
+          } else if (dateReportTab === 'adelantados') {
+            exportCsv(
+              `pagos_internet_adelantados_${rangeSlug}`,
+              [
+                'Fecha Pago',
+                'Recibo',
+                'Cliente',
+                'Cédula / RIF',
+                'Teléfono',
+                'Contrato',
+                'Mes Adelantado',
+                'Métodos de Pago',
+                'Total Pagado USD',
+                'Total Pagado Bs',
+                'Cajero',
+              ],
+              rep.filteredAdvancePayments.map((p) => [
+                getPaymentDateYmd(p),
+                p.receiptNumber,
+                p.customerName,
+                p.customerIdDoc,
+                p.customerPhone || '',
+                p.contractNumber || '',
+                p.billingMonth,
+                formatMethodsSummary(p),
+                (p.paidUSD || 0).toFixed(2),
+                (p.paidBs || 0).toFixed(2),
+                p.operatorName || '',
+              ])
+            );
+          } else {
+            exportCsv(
+              `pagos_internet_por_pagar_${rep.targetMonth}_${rangeSlug}`,
+              [
+                'Cliente',
+                'Cédula / RIF',
+                'Teléfono',
+                'Plan',
+                'Contratos Pendientes',
+                'Estado',
+                'Mes Evaluado',
+                'Saldo Abono Pendiente USD',
+                'Saldo Abono Pendiente Bs',
+              ],
+              rep.filteredPendingRows.map((row) => [
+                row.customer.name,
+                row.customer.idDoc,
+                row.customer.phone || '',
+                row.planName,
+                row.pendingContracts.join(' / '),
+                row.statusKind === 'ABONO'
+                  ? 'ABONO PENDIENTE'
+                  : row.statusKind === 'CORTADO'
+                  ? 'CORTADO'
+                  : 'PENDIENTE',
+                rep.targetMonth,
+                row.openCreditRemainingUSD.toFixed(2),
+                row.openCreditRemainingBs.toFixed(2),
+              ])
+            );
+          }
+        };
+
+        return (
+          <div className="space-y-3 text-xs">
+            {/* PANEL DE FILTROS DE FECHA: HOY / MES EN CURSO / FECHA INICIO - FECHA FIN */}
+            <div className="bg-[#ece9d8] border border-[#94a3b8] p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#c8c3b4] pb-2.5">
+                <div>
+                  <h2 className="text-sm font-extrabold text-[#0b3c75] flex items-center gap-1.5">
+                    <Calendar className="w-4 h-4" />
+                    <span>Reporte de Pagos de Internet por Fecha</span>
+                  </h2>
+                  <p className="text-[11px] text-slate-600 mt-0.5">
+                    Período consultado:{' '}
+                    <strong className="text-[#0b3c75]">{periodLabel}</strong>
+                    {' · '}
+                    Mes de referencia para Por Pagar:{' '}
+                    <strong className="text-[#0b3c75]">
+                      {formatMonthLabel(rep.targetMonth, false)}
+                    </strong>
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => applyDateReportPreset('hoy')}
+                    className={`px-3 py-1.5 font-bold cursor-pointer whitespace-nowrap ${
+                      dateReportPreset === 'hoy'
+                        ? 'tpv-btn-active'
+                        : 'tpv-btn-bevel text-slate-800'
+                    }`}
+                  >
+                    Hoy ({formatDateShortEs(todayStr)})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyDateReportPreset('mes_actual')}
+                    className={`px-3 py-1.5 font-bold cursor-pointer whitespace-nowrap ${
+                      dateReportPreset === 'mes_actual'
+                        ? 'tpv-btn-active'
+                        : 'tpv-btn-bevel text-slate-800'
+                    }`}
+                  >
+                    Mes en Curso ({formatMonthLabel(currentMonthStr, true)})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportDateReportCsv}
+                    className="tpv-btn-bevel px-3 py-1.5 font-bold text-[#0b3c75] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    title="Exportar la tabla visible a Excel/CSV"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Exportar CSV</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* SELECTORES DE FECHA INICIO / FIN + BUSCADOR */}
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                <div className="sm:col-span-3">
+                  <label className="block text-[11px] font-bold text-slate-700 mb-0.5">
+                    Fecha Inicio (Desde)
+                  </label>
+                  <input
+                    type="date"
+                    value={dateReportFrom}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setDateReportFrom(val);
+                      if (val === todayStr && dateReportTo === todayStr) {
+                        setDateReportPreset('hoy');
+                      } else if (
+                        val === currentMonthStartStr &&
+                        dateReportTo === currentMonthEndStr
+                      ) {
+                        setDateReportPreset('mes_actual');
+                      } else {
+                        setDateReportPreset('personalizado');
+                      }
+                    }}
+                    className={`w-full px-2.5 py-1.5 font-mono font-bold text-xs ${EDITABLE_INPUT_CLASS}`}
+                  />
+                </div>
+                <div className="sm:col-span-3">
+                  <label className="block text-[11px] font-bold text-slate-700 mb-0.5">
+                    Fecha Fin (Hasta)
+                  </label>
+                  <input
+                    type="date"
+                    value={dateReportTo}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setDateReportTo(val);
+                      if (dateReportFrom === todayStr && val === todayStr) {
+                        setDateReportPreset('hoy');
+                      } else if (
+                        dateReportFrom === currentMonthStartStr &&
+                        val === currentMonthEndStr
+                      ) {
+                        setDateReportPreset('mes_actual');
+                      } else {
+                        setDateReportPreset('personalizado');
+                      }
+                    }}
+                    className={`w-full px-2.5 py-1.5 font-mono font-bold text-xs ${EDITABLE_INPUT_CLASS}`}
+                  />
+                </div>
+                <div className="sm:col-span-6">
+                  <label className="block text-[11px] font-bold text-slate-700 mb-0.5">
+                    Filtrar por cliente, cédula, contrato o recibo
+                  </label>
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={dateReportSearch}
+                      onChange={(e) => setDateReportSearch(e.target.value)}
+                      placeholder="Buscar nombre, cédula, teléfono, contrato o N° recibo..."
+                      className={`w-full pl-8 pr-7 py-1.5 text-xs ${EDITABLE_INPUT_CLASS}`}
+                    />
+                    {dateReportSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setDateReportSearch('')}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* 3 TARJETAS PRINCIPALES: PAGADOS / POR PAGAR / ADELANTADOS (CLIC PARA VER DETALLE) */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {/* 1. PAGADOS */}
+              <button
+                type="button"
+                onClick={() => setDateReportTab('pagados')}
+                className={`text-left p-3.5 border-2 transition cursor-pointer ${
+                  dateReportTab === 'pagados'
+                    ? 'bg-[#dcfce7] border-[#15803d] shadow-sm'
+                    : 'bg-white border-[#86efac] hover:bg-[#f0fdf4]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wide text-[#166534] flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>Pagados en el Período</span>
+                  </span>
+                  {dateReportTab === 'pagados' && (
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 bg-[#15803d] text-white">
+                      Viendo
+                    </span>
+                  )}
+                </div>
+                <div className="mt-2 flex items-baseline gap-2">
+                  <span className="text-2xl font-extrabold font-mono tabular-nums text-[#14532d]">
+                    {rep.paidUniqueCustomersCount}
+                  </span>
+                  <span className="text-xs font-bold text-[#166534]">
+                    {rep.paidUniqueCustomersCount === 1 ? 'cliente' : 'clientes'}
+                  </span>
+                  <span className="text-[11px] text-slate-600 font-mono">
+                    ({rep.paidPayments.length}{' '}
+                    {rep.paidPayments.length === 1 ? 'recibo' : 'recibos'})
+                  </span>
+                </div>
+                <div className="mt-1.5 pt-1.5 border-t border-[#86efac] flex flex-wrap items-center justify-between gap-1 text-[11px] font-mono tabular-nums text-[#166534]">
+                  <span>
+                    Total: <strong>${rep.paidTotalUSD.toFixed(2)}</strong>
+                  </span>
+                  <span>
+                    Bs. <strong>{rep.paidTotalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                  </span>
+                </div>
+              </button>
+
+              {/* 2. POR PAGAR */}
+              <button
+                type="button"
+                onClick={() => setDateReportTab('por_pagar')}
+                className={`text-left p-3.5 border-2 transition cursor-pointer ${
+                  dateReportTab === 'por_pagar'
+                    ? 'bg-[#fef3c7] border-[#d97706] shadow-sm'
+                    : 'bg-white border-[#fcd34d] hover:bg-[#fffbeb]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wide text-[#92400e] flex items-center gap-1.5">
+                    <Clock className="w-4 h-4" />
+                    <span>Por Pagar ({formatMonthLabel(rep.targetMonth, true)})</span>
+                  </span>
+                  {dateReportTab === 'por_pagar' && (
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 bg-[#d97706] text-white">
+                      Viendo
+                    </span>
+                  )}
+                </div>
+                <div className="mt-2 flex items-baseline gap-2">
+                  <span className="text-2xl font-extrabold font-mono tabular-nums text-[#78350f]">
+                    {rep.pendingRows.length}
+                  </span>
+                  <span className="text-xs font-bold text-[#92400e]">
+                    {rep.pendingRows.length === 1 ? 'cliente' : 'clientes'}
+                  </span>
+                </div>
+                <div className="mt-1.5 pt-1.5 border-t border-[#fcd34d] flex flex-wrap items-center gap-2 text-[11px] font-mono tabular-nums text-[#92400e]">
+                  <span>
+                    Pendientes: <strong>{rep.pendingOnlyCount}</strong>
+                  </span>
+                  <span>·</span>
+                  <span className="text-[#b91c1c]">
+                    Cortados: <strong>{rep.cutOnlyCount}</strong>
+                  </span>
+                  <span>·</span>
+                  <span>
+                    Abonos: <strong>{rep.abonoCount}</strong>
+                  </span>
+                </div>
+              </button>
+
+              {/* 3. ADELANTADOS */}
+              <button
+                type="button"
+                onClick={() => setDateReportTab('adelantados')}
+                className={`text-left p-3.5 border-2 transition cursor-pointer ${
+                  dateReportTab === 'adelantados'
+                    ? 'bg-[#ccfbf1] border-[#0f766e] shadow-sm'
+                    : 'bg-white border-[#5eead4] hover:bg-[#f0fdfa]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wide text-[#0f766e] flex items-center gap-1.5">
+                    <FastForward className="w-4 h-4" />
+                    <span>Adelantados en el Período</span>
+                  </span>
+                  {dateReportTab === 'adelantados' && (
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 bg-[#0f766e] text-white">
+                      Viendo
+                    </span>
+                  )}
+                </div>
+                <div className="mt-2 flex items-baseline gap-2">
+                  <span className="text-2xl font-extrabold font-mono tabular-nums text-[#115e59]">
+                    {rep.advanceUniqueCustomersCount}
+                  </span>
+                  <span className="text-xs font-bold text-[#0f766e]">
+                    {rep.advanceUniqueCustomersCount === 1 ? 'cliente' : 'clientes'}
+                  </span>
+                  <span className="text-[11px] text-slate-600 font-mono">
+                    ({rep.advancePayments.length}{' '}
+                    {rep.advancePayments.length === 1 ? 'mes' : 'meses'})
+                  </span>
+                </div>
+                <div className="mt-1.5 pt-1.5 border-t border-[#5eead4] flex flex-wrap items-center justify-between gap-1 text-[11px] font-mono tabular-nums text-[#0f766e]">
+                  <span>
+                    Total: <strong>${rep.advanceTotalUSD.toFixed(2)}</strong>
+                  </span>
+                  <span>
+                    Bs. <strong>{rep.advanceTotalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                  </span>
+                </div>
+              </button>
+            </div>
+
+            {/* BARRA RESUMEN DE CAJA RECAUDADA EN EL PERÍODO (PAGADOS + ADELANTADOS + ABONOS) */}
+            <div className="bg-white border border-[#94a3b8] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-[11px] font-extrabold uppercase text-[#0b3c75] flex items-center gap-1">
+                  <DollarSign className="w-3.5 h-3.5" />
+                  <span>Total Recaudado ({rep.totalReceiptsInRange} mov.):</span>
+                </span>
+                <span className="font-mono tabular-nums text-xs font-extrabold text-[#15803d]">
+                  ${rep.methodTotals.totalUSD.toFixed(2)} USD
+                </span>
+                <span className="text-slate-400">|</span>
+                <span className="font-mono tabular-nums text-xs font-extrabold text-[#0b3c75]">
+                  Bs. {rep.methodTotals.totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5 text-[11px] font-mono tabular-nums text-slate-700">
+                <span>$ Efec: <strong>${rep.methodTotals.usdCash.toFixed(2)}</strong></span>
+                <span>Zelle: <strong>${rep.methodTotals.usdZelle.toFixed(2)}</strong></span>
+                <span>USDT: <strong>${rep.methodTotals.usdUsdt.toFixed(2)}</strong></span>
+                <span>Bs Efec: <strong>{rep.methodTotals.bsCash.toFixed(2)}</strong></span>
+                <span>Transf/PM: <strong>{rep.methodTotals.bsTransfer.toFixed(2)}</strong></span>
+                <span>POS: <strong>{rep.methodTotals.bsPos.toFixed(2)}</strong></span>
+              </div>
+            </div>
+
+            {/* TABLA DETALLADA SEGÚN TARJETA SELECCIONADA */}
+            {dateReportTab === 'pagados' && (
+              <div className="bg-white border border-[#94a3b8] overflow-x-auto">
+                <div className="px-3 py-2 bg-[#dcfce7] border-b border-[#86efac] flex items-center justify-between text-xs font-bold text-[#166534]">
+                  <span>
+                    Detalle de Pagados ({rep.filteredPaidPayments.length}{' '}
+                    {rep.filteredPaidPayments.length === 1 ? 'recibo' : 'recibos'}) — {periodLabel}
+                  </span>
+                </div>
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-[#dce6f2] border-b border-[#94a3b8] text-[#0b3c75] text-[11px]">
+                      <th className="p-2 font-bold">Fecha / Recibo</th>
+                      <th className="p-2 font-bold">Cliente / Cédula</th>
+                      <th className="p-2 font-bold">Contrato / Mes</th>
+                      <th className="p-2 font-bold">Forma de Pago</th>
+                      <th className="p-2 font-bold text-right">Pagado USD</th>
+                      <th className="p-2 font-bold text-right">Pagado Bs.</th>
+                      <th className="p-2 font-bold text-right">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#e2e8f0]">
+                    {rep.filteredPaidPayments.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="p-6 text-center text-slate-500 font-semibold">
+                          No hay pagos de mensualidad registrados en el período seleccionado ({periodLabel}).
+                        </td>
+                      </tr>
+                    ) : (
+                      rep.filteredPaidPayments.map((p) => {
+                        const cust = findCustomerForPayment(p);
+                        return (
+                          <tr key={p.id} className="hover:bg-[#f8fafc]">
+                            <td className="p-2 font-mono whitespace-nowrap">
+                              <div className="font-bold text-[#0b3c75]">
+                                {formatDateShortEs(getPaymentDateYmd(p))}
+                              </div>
+                              <div className="text-[10px] text-slate-500">{p.receiptNumber}</div>
+                            </td>
+                            <td className="p-2">
+                              <div className="font-bold text-slate-900">{p.customerName}</div>
+                              <div className="font-mono text-[10px] text-slate-600">
+                                {p.customerIdDoc}
+                                {p.customerPhone ? ` · ${p.customerPhone}` : ''}
+                              </div>
+                            </td>
+                            <td className="p-2 font-mono whitespace-nowrap">
+                              <div className="font-bold text-slate-800">{p.contractNumber || '—'}</div>
+                              <div className="text-[10px] text-slate-600">
+                                {formatMonthLabel(p.billingMonth, true)}
+                              </div>
+                            </td>
+                            <td className="p-2 text-[11px] text-slate-700">
+                              {formatMethodsSummary(p)}
+                            </td>
+                            <td className="p-2 text-right font-mono tabular-nums font-bold text-[#15803d] whitespace-nowrap">
+                              ${(p.paidUSD || 0).toFixed(2)}
+                            </td>
+                            <td className="p-2 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                              Bs. {(p.paidBs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </td>
+                            <td className="p-2 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setReceiptModalPayment(p)}
+                                  className="tpv-btn-bevel px-2 py-1 text-[11px] font-bold text-[#0b3c75] flex items-center gap-1 cursor-pointer"
+                                  title="Ver o imprimir recibo"
+                                >
+                                  <Printer className="w-3 h-3" />
+                                  <span>Ticket</span>
+                                </button>
+                                {cust && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openCustomerStatusView(cust)}
+                                    className="tpv-btn-bevel px-2 py-1 text-[11px] font-bold text-slate-700 flex items-center gap-1 cursor-pointer"
+                                    title="Ver estado del cliente"
+                                  >
+                                    <Eye className="w-3 h-3" />
+                                    <span>Estado</span>
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {dateReportTab === 'por_pagar' && (
+              <div className="bg-white border border-[#94a3b8] overflow-x-auto">
+                <div className="px-3 py-2 bg-[#fef3c7] border-b border-[#fcd34d] flex items-center justify-between text-xs font-bold text-[#92400e]">
+                  <span>
+                    Clientes Por Pagar ({rep.filteredPendingRows.length}) — Mes evaluado:{' '}
+                    {formatMonthLabel(rep.targetMonth, false)}
+                  </span>
+                </div>
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-[#dce6f2] border-b border-[#94a3b8] text-[#0b3c75] text-[11px]">
+                      <th className="p-2 font-bold">Cliente / Cédula</th>
+                      <th className="p-2 font-bold">Teléfono</th>
+                      <th className="p-2 font-bold">Contrato(s) Pendiente(s)</th>
+                      <th className="p-2 font-bold">Estado</th>
+                      <th className="p-2 font-bold text-right">Saldo Abono Pend.</th>
+                      <th className="p-2 font-bold text-right">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#e2e8f0]">
+                    {rep.filteredPendingRows.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="p-6 text-center text-[#15803d] font-bold">
+                          ¡Excelente! No hay clientes pendientes por pagar para {formatMonthLabel(rep.targetMonth, false)}.
+                        </td>
+                      </tr>
+                    ) : (
+                      rep.filteredPendingRows.map((row) => (
+                        <tr key={row.customer.id} className="hover:bg-[#f8fafc]">
+                          <td className="p-2">
+                            <div className="font-bold text-slate-900">{row.customer.name}</div>
+                            <div className="font-mono text-[10px] text-slate-600">
+                              {row.customer.idDoc} · {row.planName}
+                            </div>
+                          </td>
+                          <td className="p-2 font-mono text-[11px] text-slate-700 whitespace-nowrap">
+                            {row.customer.phone || '—'}
+                          </td>
+                          <td className="p-2 font-mono text-[11px] text-slate-800">
+                            {row.pendingContracts.length > 0
+                              ? row.pendingContracts.join(', ')
+                              : 'Solo abono pendiente'}
+                          </td>
+                          <td className="p-2 whitespace-nowrap">
+                            {row.statusKind === 'ABONO' ? (
+                              <span className="px-2 py-0.5 text-[10px] font-bold bg-[#fed7aa] text-[#9a3412] border border-[#fdba74]">
+                                ABONO PENDIENTE
+                              </span>
+                            ) : row.statusKind === 'CORTADO' ? (
+                              <span className="px-2 py-0.5 text-[10px] font-bold bg-[#fee2e2] text-[#991b1b] border border-[#fca5a5]">
+                                CORTADO
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 text-[10px] font-bold bg-[#fef9c3] text-[#854d0e] border border-[#fde047]">
+                                PENDIENTE
+                              </span>
+                            )}
+                          </td>
+                          <td className="p-2 text-right font-mono tabular-nums whitespace-nowrap">
+                            {row.openCreditRemainingUSD > 0.01 ? (
+                              <div className="font-bold text-[#9a3412]">
+                                ${row.openCreditRemainingUSD.toFixed(2)}
+                                <div className="text-[10px] font-normal text-slate-600">
+                                  Bs. {row.openCreditRemainingBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-slate-600">Mensualidad completa</span>
+                            )}
+                          </td>
+                          <td className="p-2 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  handleSelectCustomer(row.customer);
+                                  setSubTab('pago');
+                                }}
+                                className="tpv-btn-primary px-2.5 py-1 text-[11px] font-bold cursor-pointer"
+                              >
+                                Cobrar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openCustomerStatusView(row.customer)}
+                                className="tpv-btn-bevel px-2 py-1 text-[11px] font-bold text-[#0b3c75] flex items-center gap-1 cursor-pointer"
+                              >
+                                <Eye className="w-3 h-3" />
+                                <span>Estado</span>
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {dateReportTab === 'adelantados' && (
+              <div className="bg-white border border-[#94a3b8] overflow-x-auto">
+                <div className="px-3 py-2 bg-[#ccfbf1] border-b border-[#5eead4] flex items-center justify-between text-xs font-bold text-[#0f766e]">
+                  <span>
+                    Detalle de Pagos Adelantados ({rep.filteredAdvancePayments.length}{' '}
+                    {rep.filteredAdvancePayments.length === 1 ? 'mes' : 'meses'}) — {periodLabel}
+                  </span>
+                </div>
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-[#dce6f2] border-b border-[#94a3b8] text-[#0b3c75] text-[11px]">
+                      <th className="p-2 font-bold">Fecha / Recibo</th>
+                      <th className="p-2 font-bold">Cliente / Cédula</th>
+                      <th className="p-2 font-bold">Contrato</th>
+                      <th className="p-2 font-bold">Mes Adelantado</th>
+                      <th className="p-2 font-bold">Forma de Pago</th>
+                      <th className="p-2 font-bold text-right">Monto USD</th>
+                      <th className="p-2 font-bold text-right">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#e2e8f0]">
+                    {rep.filteredAdvancePayments.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="p-6 text-center text-slate-500 font-semibold">
+                          No hay pagos adelantados registrados en el período seleccionado ({periodLabel}).
+                        </td>
+                      </tr>
+                    ) : (
+                      rep.filteredAdvancePayments.map((p) => {
+                        const cust = findCustomerForPayment(p);
+                        return (
+                          <tr key={p.id} className="hover:bg-[#f8fafc]">
+                            <td className="p-2 font-mono whitespace-nowrap">
+                              <div className="font-bold text-[#0f766e]">
+                                {formatDateShortEs(getPaymentDateYmd(p))}
+                              </div>
+                              <div className="text-[10px] text-slate-500">{p.receiptNumber}</div>
+                            </td>
+                            <td className="p-2">
+                              <div className="font-bold text-slate-900">{p.customerName}</div>
+                              <div className="font-mono text-[10px] text-slate-600">
+                                {p.customerIdDoc}
+                                {p.customerPhone ? ` · ${p.customerPhone}` : ''}
+                              </div>
+                            </td>
+                            <td className="p-2 font-mono font-bold text-slate-800 whitespace-nowrap">
+                              {p.contractNumber || '—'}
+                            </td>
+                            <td className="p-2 whitespace-nowrap">
+                              <span className="px-2 py-0.5 text-[10px] font-bold bg-[#ccfbf1] text-[#0f766e] border border-[#5eead4] font-mono">
+                                {formatMonthLabel(p.billingMonth, false)}
+                              </span>
+                            </td>
+                            <td className="p-2 text-[11px] text-slate-700">
+                              {formatMethodsSummary(p)}
+                            </td>
+                            <td className="p-2 text-right font-mono tabular-nums font-bold text-[#0f766e] whitespace-nowrap">
+                              ${(p.paidUSD || 0).toFixed(2)}
+                            </td>
+                            <td className="p-2 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setReceiptModalPayment(p)}
+                                  className="tpv-btn-bevel px-2 py-1 text-[11px] font-bold text-[#0b3c75] flex items-center gap-1 cursor-pointer"
+                                  title="Ver o imprimir recibo"
+                                >
+                                  <Printer className="w-3 h-3" />
+                                  <span>Ticket</span>
+                                </button>
+                                {cust && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openCustomerStatusView(cust)}
+                                    className="tpv-btn-bevel px-2 py-1 text-[11px] font-bold text-slate-700 flex items-center gap-1 cursor-pointer"
+                                    title="Ver estado del cliente"
+                                  >
+                                    <Eye className="w-3 h-3" />
+                                    <span>Estado</span>
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         );
       })()}
@@ -6610,27 +7706,114 @@ export const PagosInternetView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="flex justify-end gap-2 pt-2 border-t border-[#c8c3b4]">
-                <button
-                  type="button"
-                  disabled={isSavingEditClient}
-                  onClick={() => setEditingCustomer(null)}
-                  className="tpv-btn-bevel px-4 py-1.5 font-semibold cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSavingEditClient}
-                  className="tpv-btn-primary px-5 py-1.5 font-bold cursor-pointer disabled:opacity-60"
-                >
-                  {isSavingEditClient ? 'Guardando...' : 'Guardar Cambios'}
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#c8c3b4]">
+                <div>
+                  {(() => {
+                    const editMovSummary = getCustomerMovementsSummary(editingCustomer);
+                    if (editMovSummary.canDelete) {
+                      return (
+                        <button
+                          type="button"
+                          disabled={isSavingEditClient}
+                          onClick={() => {
+                            const target = editingCustomer;
+                            setEditingCustomer(null);
+                            setCustomerToDelete(target);
+                          }}
+                          className="tpv-btn-bevel px-3 py-1.5 font-bold text-[#b91c1c] flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                          title="Eliminar este cliente (no tiene movimientos registrados)"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Eliminar Cliente</span>
+                        </button>
+                      );
+                    }
+                    return (
+                      <span
+                        className="text-[11px] text-slate-500 font-semibold"
+                        title={editMovSummary.reason}
+                      >
+                        No eliminable: tiene {editMovSummary.totalCount} movimiento(s) registrado(s).
+                      </span>
+                    );
+                  })()}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isSavingEditClient}
+                    onClick={() => setEditingCustomer(null)}
+                    className="tpv-btn-bevel px-4 py-1.5 font-semibold cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSavingEditClient}
+                    className="tpv-btn-primary px-5 py-1.5 font-bold cursor-pointer disabled:opacity-60"
+                  >
+                    {isSavingEditClient ? 'Guardando...' : 'Guardar Cambios'}
+                  </button>
+                </div>
               </div>
             </div>
           </form>
         </div>
       )}
+
+      {/* ============================================================
+          MODAL DE DOBLE CONFIRMACIÓN PARA ELIMINAR CLIENTE (SOLO SIN MOVIMIENTOS)
+         ============================================================ */}
+      {(() => {
+        const delSummary = customerToDelete
+          ? getCustomerMovementsSummary(customerToDelete)
+          : null;
+        return (
+          <ConfirmDeleteModal
+            isOpen={Boolean(customerToDelete)}
+            title="Eliminar Cliente"
+            warningTitle="Se eliminará este cliente del registro"
+            description="Este cliente no tiene movimientos registrados. Se eliminará permanentemente del registro junto con sus contratos asociados."
+            secondWarningQuestion={
+              customerToDelete
+                ? `¿Está seguro de eliminar al cliente "${customerToDelete.name}" (${customerToDelete.idDoc})?`
+                : '¿Está seguro de eliminar este cliente?'
+            }
+            blockedReason={delSummary && !delSummary.canDelete ? delSummary.reason : null}
+            details={
+              customerToDelete && delSummary ? (
+                <>
+                  <div>
+                    <span className="text-slate-500">Cédula / RIF: </span>
+                    <strong className="font-mono text-[#0b3c75]">{customerToDelete.idDoc}</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">Nombre / Razón Social: </span>
+                    <strong className="text-slate-900">{customerToDelete.name}</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">Contratos registrados: </span>
+                    <strong className="text-slate-900">
+                      {getCustomerContractsList(customerToDelete).length}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">Movimientos registrados: </span>
+                    <strong className={delSummary.canDelete ? 'text-[#15803d]' : 'text-[#b91c1c]'}>
+                      {delSummary.totalCount === 0
+                        ? '0 (Apto para eliminar)'
+                        : `${delSummary.totalCount} movimiento(s)`}
+                    </strong>
+                  </div>
+                </>
+              ) : undefined
+            }
+            isLoading={isDeletingCustomer}
+            onCancel={() => setCustomerToDelete(null)}
+            onConfirm={handleConfirmDeleteCustomer}
+          />
+        );
+      })()}
 
       {/* ============================================================
           MODAL DE RECIBO TÉRMICO 80MM IMPRIMIBLE (ESTRICTAMENTE 2 COPIAS)
@@ -6899,161 +8082,153 @@ export const PagosInternetView: React.FC = () => {
         </div>
       )}
 
-      {/* MODAL CONFIRMAR ELIMINAR PLAN */}
-      {planToDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="bg-[#ece9d8] border-2 border-[#0b3c75] w-full max-w-sm p-4 space-y-3 text-xs">
-            <p className="font-bold text-sm text-[#991b1b]">
-              ¿Está seguro de eliminar el plan &ldquo;{planToDelete.name}&rdquo;?
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setPlanToDelete(null)}
-                className="tpv-btn-bevel px-3 py-1 font-semibold cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  await deleteInternetPlan(planToDelete.id);
-                  setPlanToDelete(null);
-                  setFeedbackSuccess('Plan eliminado.');
-                }}
-                className="px-3 py-1 bg-[#dc2626] text-white font-bold cursor-pointer"
-              >
-                Sí, Eliminar
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* MODAL DOBLE CONFIRMACIÓN: ELIMINAR PLAN */}
+      <ConfirmDeleteModal
+        isOpen={Boolean(planToDelete)}
+        title="Eliminar Plan de Internet"
+        warningTitle="Se eliminará este plan de internet"
+        description={
+          planToDelete
+            ? `Se eliminará permanentemente el plan "${planToDelete.name}" del catálogo de planes.`
+            : ''
+        }
+        secondWarningQuestion={
+          planToDelete
+            ? `¿Está seguro de eliminar el plan "${planToDelete.name}"?`
+            : '¿Está seguro de eliminar este plan?'
+        }
+        onCancel={() => setPlanToDelete(null)}
+        onConfirm={async () => {
+          if (!planToDelete) return;
+          await deleteInternetPlan(planToDelete.id);
+          setPlanToDelete(null);
+          setFeedbackSuccess('Plan eliminado.');
+        }}
+      />
 
-      {/* MODAL CONFIRMAR ELIMINAR PAGO INDIVIDUAL */}
-      {paymentToDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="bg-[#ece9d8] border-2 border-[#0b3c75] w-full max-w-sm p-4 space-y-3 text-xs shadow-2xl">
-            <p className="font-bold text-sm text-[#991b1b]">
-              ¿Está seguro de eliminar el recibo {paymentToDelete.receiptNumber} de {paymentToDelete.customerName}?
-            </p>
-            <p className="text-slate-700">
-              Mes: <strong className="font-mono">{formatMonthLabel(paymentToDelete.billingMonth, false)}</strong> · Contrato:{' '}
-              <strong className="font-mono">{paymentToDelete.contractNumber || '—'}</strong>. El estado de servicio del cliente se actualizará automáticamente.
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                disabled={isDeletingPayments}
-                onClick={() => setPaymentToDelete(null)}
-                className="tpv-btn-bevel px-3 py-1 font-semibold cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                disabled={isDeletingPayments}
-                onClick={async () => {
-                  if (isDeletingPayments) return;
-                  setIsDeletingPayments(true);
-                  setFeedbackError(null);
-                  try {
-                    const delId = paymentToDelete.id;
-                    const delRec = paymentToDelete.receiptNumber;
-                    await deleteInternetPayment(delId);
-                    if (settlingCredit?.id === delId) {
-                      setSettlingCredit(null);
-                    }
-                    setPaymentToDelete(null);
-                    setFeedbackSuccess(`Registro de pago ${delRec} eliminado correctamente.`);
-                  } catch (err: any) {
-                    setFeedbackError(`Error al eliminar el pago: ${err?.message || String(err)}`);
-                  } finally {
-                    setIsDeletingPayments(false);
-                  }
-                }}
-                className="px-3 py-1 bg-[#dc2626] text-white font-bold cursor-pointer disabled:opacity-60"
-              >
-                {isDeletingPayments ? 'Eliminando...' : 'Sí, Eliminar'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* MODAL DOBLE CONFIRMACIÓN: ELIMINAR PAGO INDIVIDUAL */}
+      <ConfirmDeleteModal
+        isOpen={Boolean(paymentToDelete)}
+        title="Eliminar Pago de Internet"
+        warningTitle="Se eliminará este recibo de pago"
+        description={
+          paymentToDelete ? (
+            <>
+              Se eliminará el recibo <strong className="font-mono">{paymentToDelete.receiptNumber}</strong> de{' '}
+              <strong>{paymentToDelete.customerName}</strong>. El estado de servicio del cliente se actualizará automáticamente.
+            </>
+          ) : (
+            ''
+          )
+        }
+        details={
+          paymentToDelete ? (
+            <>
+              <div>
+                <span className="text-slate-500">Recibo: </span>
+                <strong className="font-mono text-[#0b3c75]">{paymentToDelete.receiptNumber}</strong>
+              </div>
+              <div>
+                <span className="text-slate-500">Cliente: </span>
+                <strong>{paymentToDelete.customerName}</strong> ({paymentToDelete.customerIdDoc})
+              </div>
+              <div>
+                <span className="text-slate-500">Mes / Contrato: </span>
+                <strong className="font-mono">
+                  {formatMonthLabel(paymentToDelete.billingMonth, false)} ·{' '}
+                  {paymentToDelete.contractNumber || '—'}
+                </strong>
+              </div>
+            </>
+          ) : undefined
+        }
+        secondWarningQuestion={
+          paymentToDelete
+            ? `¿Está seguro de eliminar el recibo ${paymentToDelete.receiptNumber} de ${paymentToDelete.customerName}?`
+            : '¿Está seguro de eliminar este pago?'
+        }
+        isLoading={isDeletingPayments}
+        onCancel={() => setPaymentToDelete(null)}
+        onConfirm={async () => {
+          if (!paymentToDelete || isDeletingPayments) return;
+          setIsDeletingPayments(true);
+          setFeedbackError(null);
+          try {
+            const delId = paymentToDelete.id;
+            const delRec = paymentToDelete.receiptNumber;
+            await deleteInternetPayment(delId);
+            if (settlingCredit?.id === delId) {
+              setSettlingCredit(null);
+            }
+            setPaymentToDelete(null);
+            setFeedbackSuccess(`Registro de pago ${delRec} eliminado correctamente.`);
+          } catch (err: any) {
+            setFeedbackError(`Error al eliminar el pago: ${err?.message || String(err)}`);
+          } finally {
+            setIsDeletingPayments(false);
+          }
+        }}
+      />
 
-      {/* MODAL CONFIRMAR ELIMINACIÓN MÚLTIPLE / POR CATEGORÍA */}
-      {bulkDeleteTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="bg-[#ece9d8] border-2 border-[#dc2626] w-full max-w-md p-4 space-y-3 text-xs shadow-2xl">
-            <p className="font-extrabold text-sm text-[#991b1b] flex items-center gap-1.5">
-              <Trash2 className="w-4 h-4 shrink-0" />
-              <span>{bulkDeleteTarget.title}</span>
-            </p>
-            <p className="text-slate-700 leading-relaxed">{bulkDeleteTarget.description}</p>
-            <div className="flex justify-end gap-2 pt-1">
-              <button
-                type="button"
-                disabled={isDeletingPayments}
-                onClick={() => setBulkDeleteTarget(null)}
-                className="tpv-btn-bevel px-3 py-1.5 font-semibold cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                disabled={isDeletingPayments}
-                onClick={async () => {
-                  if (isDeletingPayments) return;
-                  setIsDeletingPayments(true);
-                  setFeedbackError(null);
-                  try {
-                    const target = bulkDeleteTarget;
-                    if (target.wipeAllInternetAndCustomers) {
-                      const res = await clearAllInternetPaymentsAndCustomers();
-                      setSettlingCredit(null);
-                      setSelectedCustomerId('');
-                      setSelectedContractNumber('');
-                      setInspectedCustomerId('');
-                      setBlockedActiveNotice(null);
-                      setSelectedPaymentIds([]);
-                      setBulkDeleteTarget(null);
-                      setFeedbackSuccess(
-                        `Limpieza completada: se eliminaron ${res.deletedPayments} pago(s) de internet y ${res.deletedCustomers} cliente(s). Ya puede empezar a cargar datos nuevos desde cero.`
-                      );
-                    } else {
-                      const res = await deleteInternetPaymentsBatch(target.paymentIds, {
-                        resetLegacyPaidCustomers: target.resetLegacyPaidCustomers,
-                        customerIdsToReset: target.customerIdsToReset,
-                      });
-                      if (settlingCredit && target.paymentIds.includes(settlingCredit.id)) {
-                        setSettlingCredit(null);
-                      }
-                      setSelectedPaymentIds((prev) =>
-                        prev.filter((id) => !target.paymentIds.includes(id))
-                      );
-                      setBulkDeleteTarget(null);
-                      setFeedbackSuccess(
-                        res.deletedCount > 0
-                          ? `Se eliminaron ${res.deletedCount} registro(s) de pago y se actualizó el estado de ${res.updatedCustomersCount} cliente(s).`
-                          : `Se reinició el estado de pago de ${res.updatedCustomersCount} cliente(s).`
-                      );
-                    }
-                  } catch (err: any) {
-                    setFeedbackError(
-                      `Error al eliminar los registros: ${err?.message || String(err)}`
-                    );
-                  } finally {
-                    setIsDeletingPayments(false);
-                  }
-                }}
-                className="px-3.5 py-1.5 bg-[#dc2626] hover:bg-[#b91c1c] text-white font-bold cursor-pointer disabled:opacity-60"
-              >
-                {isDeletingPayments ? 'Eliminando...' : 'Sí, Eliminar Todo'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* MODAL DOBLE CONFIRMACIÓN: ELIMINACIÓN MÚLTIPLE / POR CATEGORÍA */}
+      <ConfirmDeleteModal
+        isOpen={Boolean(bulkDeleteTarget)}
+        title={bulkDeleteTarget?.title || 'Eliminar Registros'}
+        warningTitle={bulkDeleteTarget?.title || 'Eliminación Múltiple'}
+        description={bulkDeleteTarget?.description || ''}
+        secondWarningQuestion={
+          bulkDeleteTarget?.wipeAllInternetAndCustomers
+            ? '¿Está seguro de eliminar TODOS los pagos y clientes de internet?'
+            : `¿Está seguro de confirmar: ${bulkDeleteTarget?.title || 'esta eliminación'}?`
+        }
+        finalConfirmLabel="Sí, Estoy Seguro — Eliminar Todo"
+        isLoading={isDeletingPayments}
+        onCancel={() => setBulkDeleteTarget(null)}
+        onConfirm={async () => {
+          if (!bulkDeleteTarget || isDeletingPayments) return;
+          setIsDeletingPayments(true);
+          setFeedbackError(null);
+          try {
+            const target = bulkDeleteTarget;
+            if (target.wipeAllInternetAndCustomers) {
+              const res = await clearAllInternetPaymentsAndCustomers();
+              setSettlingCredit(null);
+              setSelectedCustomerId('');
+              setSelectedContractNumber('');
+              setInspectedCustomerId('');
+              setBlockedActiveNotice(null);
+              setSelectedPaymentIds([]);
+              setBulkDeleteTarget(null);
+              setFeedbackSuccess(
+                `Limpieza completada: se eliminaron ${res.deletedPayments} pago(s) de internet y ${res.deletedCustomers} cliente(s). Ya puede empezar a cargar datos nuevos desde cero.`
+              );
+            } else {
+              const res = await deleteInternetPaymentsBatch(target.paymentIds, {
+                resetLegacyPaidCustomers: target.resetLegacyPaidCustomers,
+                customerIdsToReset: target.customerIdsToReset,
+              });
+              if (settlingCredit && target.paymentIds.includes(settlingCredit.id)) {
+                setSettlingCredit(null);
+              }
+              setSelectedPaymentIds((prev) =>
+                prev.filter((id) => !target.paymentIds.includes(id))
+              );
+              setBulkDeleteTarget(null);
+              setFeedbackSuccess(
+                res.deletedCount > 0
+                  ? `Se eliminaron ${res.deletedCount} registro(s) de pago y se actualizó el estado de ${res.updatedCustomersCount} cliente(s).`
+                  : `Se reinició el estado de pago de ${res.updatedCustomersCount} cliente(s).`
+              );
+            }
+          } catch (err: any) {
+            setFeedbackError(
+              `Error al eliminar los registros: ${err?.message || String(err)}`
+            );
+          } finally {
+            setIsDeletingPayments(false);
+          }
+        }}
+      />
     </div>
   );
 };

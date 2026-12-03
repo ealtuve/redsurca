@@ -11,7 +11,8 @@ import {
   X,
 } from 'lucide-react';
 import { useInventory } from '../context/InventoryContext';
-import { ProductCategory, Supplier } from '../types/inventory';
+import { Movement, ProductCategory, Supplier } from '../types/inventory';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 
 export const SuppliersView: React.FC = () => {
   const {
@@ -38,9 +39,10 @@ export const SuppliersView: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
   const [selectedSupplierForMovements, setSelectedSupplierForMovements] = useState<Supplier | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [supplierToDelete, setSupplierToDelete] = useState<Supplier | null>(null);
   const [confirmClearSupplierMovs, setConfirmClearSupplierMovs] = useState(false);
   const [isClearingSupplierMovs, setIsClearingSupplierMovs] = useState(false);
+  const [movementToDelete, setMovementToDelete] = useState<Movement | null>(null);
   const [deletingMovId, setDeletingMovId] = useState<string | null>(null);
 
   // Form State
@@ -281,53 +283,31 @@ export const SuppliersView: React.FC = () => {
                         )}
                       </td>
                       <td className="py-1.5 px-2.5 text-center whitespace-nowrap">
-                        {confirmDeleteId === sup.id ? (
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                deleteSupplier(sup.id);
-                                setConfirmDeleteId(null);
-                              }}
-                              className="px-2 py-0.5 text-[10px] font-bold bg-[#b91c1c] text-white cursor-pointer"
-                            >
-                              Confirmar
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(null)}
-                              className="tpv-btn-bevel px-2 py-0.5 text-[10px] font-semibold cursor-pointer"
-                            >
-                              Cancelar
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => setSelectedSupplierForMovements(sup)}
-                              className="tpv-btn-bevel px-2 py-0.5 text-[11px] font-bold text-[#0b3c75] flex items-center gap-1 cursor-pointer"
-                            >
-                              <Eye className="w-3 h-3" />
-                              <span>Ver Mercancía</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEdit(sup)}
-                              className="tpv-btn-bevel px-2 py-0.5 text-[11px] font-semibold text-slate-800 cursor-pointer"
-                            >
-                              Editar
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(sup.id)}
-                              className="px-1.5 py-0.5 text-[#b91c1c] hover:bg-red-50 font-bold cursor-pointer"
-                              title="Eliminar proveedor"
-                            >
-                              ✕
-                            </button>
-                          </div>
-                        )}
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedSupplierForMovements(sup)}
+                            className="tpv-btn-bevel px-2 py-0.5 text-[11px] font-bold text-[#0b3c75] flex items-center gap-1 cursor-pointer"
+                          >
+                            <Eye className="w-3 h-3" />
+                            <span>Ver Mercancía</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEdit(sup)}
+                            className="tpv-btn-bevel px-2 py-0.5 text-[11px] font-semibold text-slate-800 cursor-pointer"
+                          >
+                            Editar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSupplierToDelete(sup)}
+                            className="px-1.5 py-0.5 text-[#b91c1c] hover:bg-red-50 font-bold cursor-pointer"
+                            title="Eliminar proveedor"
+                          >
+                            ✕
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -372,45 +352,16 @@ export const SuppliersView: React.FC = () => {
                       {movements.filter((m) => m.supplierId === selectedSupplierForMovements.id).length}
                     </strong>
                   </div>
-                  {movements.some((m) => m.supplierId === selectedSupplierForMovements.id) &&
-                    (!confirmClearSupplierMovs ? (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmClearSupplierMovs(true)}
-                        className="px-2.5 py-1 text-[11px] font-bold bg-[#dc2626] hover:bg-[#b91c1c] text-white border border-[#991b1b] flex items-center gap-1 cursor-pointer"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                        <span>Dejar Recepciones y Seriales en 0</span>
-                      </button>
-                    ) : (
-                      <div className="flex items-center gap-1 bg-[#fef2f2] border border-[#fca5a5] px-2 py-1">
-                        <span className="text-[11px] font-bold text-[#991b1b]">¿Vaciar todo?</span>
-                        <button
-                          type="button"
-                          disabled={isClearingSupplierMovs}
-                          onClick={async () => {
-                            setIsClearingSupplierMovs(true);
-                            try {
-                              await clearSupplierMovements(selectedSupplierForMovements.id);
-                              setConfirmClearSupplierMovs(false);
-                            } finally {
-                              setIsClearingSupplierMovs(false);
-                            }
-                          }}
-                          className="px-2 py-0.5 text-[10px] font-bold bg-[#dc2626] text-white border border-[#991b1b] cursor-pointer disabled:opacity-50"
-                        >
-                          {isClearingSupplierMovs ? 'Limpiando...' : 'Sí, Dejar en 0'}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isClearingSupplierMovs}
-                          onClick={() => setConfirmClearSupplierMovs(false)}
-                          className="tpv-btn-bevel px-2 py-0.5 text-[10px] font-semibold cursor-pointer"
-                        >
-                          Cancelar
-                        </button>
-                      </div>
-                    ))}
+                  {movements.some((m) => m.supplierId === selectedSupplierForMovements.id) && (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearSupplierMovs(true)}
+                      className="px-2.5 py-1 text-[11px] font-bold bg-[#dc2626] hover:bg-[#b91c1c] text-white border border-[#991b1b] flex items-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Dejar Recepciones y Seriales en 0</span>
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -462,19 +413,12 @@ export const SuppliersView: React.FC = () => {
                               <button
                                 type="button"
                                 disabled={deletingMovId === m.id}
-                                onClick={async () => {
-                                  setDeletingMovId(m.id);
-                                  try {
-                                    await deleteMovement(m.id);
-                                  } finally {
-                                    setDeletingMovId(null);
-                                  }
-                                }}
+                                onClick={() => setMovementToDelete(m)}
                                 title="Eliminar registro"
                                 className="tpv-btn-bevel px-2 py-0.5 text-[10px] text-[#b91c1c] hover:bg-[#fee2e2] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                               >
                                 <Trash2 className="w-3 h-3" />
-                                <span>{deletingMovId === m.id ? '...' : 'Quitar'}</span>
+                                <span>{deletingMovId === m.id ? '...' : 'Eliminar'}</span>
                               </button>
                             </td>
                           </tr>
@@ -677,6 +621,100 @@ export const SuppliersView: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Modal Doble Confirmación: Eliminar Proveedor */}
+      <ConfirmDeleteModal
+        isOpen={Boolean(supplierToDelete)}
+        title="Eliminar Proveedor"
+        warningTitle="Se eliminará este proveedor del directorio"
+        description={
+          supplierToDelete
+            ? `Se eliminará permanentemente el proveedor "${supplierToDelete.name}" (${supplierToDelete.taxId}).`
+            : ''
+        }
+        secondWarningQuestion={
+          supplierToDelete
+            ? `¿Está seguro de eliminar al proveedor "${supplierToDelete.name}"?`
+            : '¿Está seguro de eliminar este proveedor?'
+        }
+        onCancel={() => setSupplierToDelete(null)}
+        onConfirm={() => {
+          if (!supplierToDelete) return;
+          deleteSupplier(supplierToDelete.id);
+          setSupplierToDelete(null);
+        }}
+      />
+
+      {/* Modal Doble Confirmación: Vaciar Recepciones y Seriales del Proveedor */}
+      <ConfirmDeleteModal
+        isOpen={Boolean(confirmClearSupplierMovs && selectedSupplierForMovements)}
+        title="Vaciar Recepciones del Proveedor"
+        warningTitle="Se eliminarán todas las recepciones y seriales de este proveedor"
+        description={
+          selectedSupplierForMovements ? (
+            <>
+              Se borrarán todas las recepciones y seriales asociados a{' '}
+              <strong>{selectedSupplierForMovements.name}</strong> y quedarán en 0.
+            </>
+          ) : (
+            ''
+          )
+        }
+        secondWarningQuestion={
+          selectedSupplierForMovements
+            ? `¿Está seguro de eliminar todas las recepciones y seriales de "${selectedSupplierForMovements.name}"?`
+            : '¿Está seguro de eliminar todas las recepciones de este proveedor?'
+        }
+        isLoading={isClearingSupplierMovs}
+        loadingLabel="Limpiando..."
+        onCancel={() => setConfirmClearSupplierMovs(false)}
+        onConfirm={async () => {
+          if (!selectedSupplierForMovements) return;
+          setIsClearingSupplierMovs(true);
+          try {
+            await clearSupplierMovements(selectedSupplierForMovements.id);
+            setConfirmClearSupplierMovs(false);
+          } finally {
+            setIsClearingSupplierMovs(false);
+          }
+        }}
+      />
+
+      {/* Modal Doble Confirmación: Eliminar Movimiento Individual */}
+      <ConfirmDeleteModal
+        isOpen={Boolean(movementToDelete)}
+        title="Eliminar Recepción / Movimiento"
+        warningTitle="Se eliminará este registro de recepción"
+        description={
+          movementToDelete ? (
+            <>
+              Se eliminará el movimiento <strong>{movementToDelete.invoiceOrDoc}</strong> de{' '}
+              <strong>{movementToDelete.productName}</strong> (+{movementToDelete.quantity}{' '}
+              {movementToDelete.unit}).
+            </>
+          ) : (
+            ''
+          )
+        }
+        secondWarningQuestion={
+          movementToDelete
+            ? `¿Está seguro de eliminar el movimiento ${movementToDelete.invoiceOrDoc} (${movementToDelete.productName})?`
+            : '¿Está seguro de eliminar este movimiento?'
+        }
+        isLoading={Boolean(movementToDelete && deletingMovId === movementToDelete.id)}
+        onCancel={() => setMovementToDelete(null)}
+        onConfirm={async () => {
+          if (!movementToDelete) return;
+          const targetId = movementToDelete.id;
+          setDeletingMovId(targetId);
+          try {
+            await deleteMovement(targetId);
+            setMovementToDelete(null);
+          } finally {
+            setDeletingMovId(null);
+          }
+        }}
+      />
     </div>
   );
 };

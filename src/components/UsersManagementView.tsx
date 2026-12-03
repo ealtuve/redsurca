@@ -19,6 +19,7 @@ import {
   exportMovementsToExcel,
   exportOntUnitsToExcel,
 } from '../utils/excelExport';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 
 export const UsersManagementView: React.FC = () => {
   const {
@@ -38,7 +39,7 @@ export const UsersManagementView: React.FC = () => {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isEditPassModalOpen, setIsEditPassModalOpen] = useState(false);
   const [selectedUserForPass, setSelectedUserForPass] = useState<OperatorUser | null>(null);
-  const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
+  const [userToDelete, setUserToDelete] = useState<OperatorUser | null>(null);
 
   const [newUsername, setNewUsername] = useState('');
   const [newName, setNewName] = useState('');
@@ -231,54 +232,32 @@ export const UsersManagementView: React.FC = () => {
                       {user.createdAt?.slice(0, 10)}
                     </td>
                     <td className="py-1.5 px-3 text-center whitespace-nowrap">
-                      {confirmDeleteUserId === user.id ? (
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              deleteOperatorUser(user.id);
-                              setConfirmDeleteUserId(null);
-                            }}
-                            className="px-2 py-0.5 text-[10px] font-bold bg-[#b91c1c] text-white cursor-pointer"
-                          >
-                            Eliminar
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteUserId(null)}
-                            className="tpv-btn-bevel px-2 py-0.5 text-[10px] cursor-pointer"
-                          >
-                            No
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedUserForPass(user);
-                              setUpdatedPass('');
-                              setIsEditPassModalOpen(true);
-                            }}
-                            className="tpv-btn-bevel px-2 py-0.5 text-[11px] font-semibold text-[#0b3c75] flex items-center gap-1 cursor-pointer"
-                            title="Cambiar Contraseña"
-                          >
-                            <KeyRound className="w-3 h-3" />
-                            <span>Clave</span>
-                          </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedUserForPass(user);
+                            setUpdatedPass('');
+                            setIsEditPassModalOpen(true);
+                          }}
+                          className="tpv-btn-bevel px-2 py-0.5 text-[11px] font-semibold text-[#0b3c75] flex items-center gap-1 cursor-pointer"
+                          title="Cambiar Contraseña"
+                        >
+                          <KeyRound className="w-3 h-3" />
+                          <span>Clave</span>
+                        </button>
 
-                          {user.username !== 'admin' && (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteUserId(user.id)}
-                              className="px-1.5 py-0.5 text-[#b91c1c] hover:bg-red-50 font-bold cursor-pointer"
-                              title="Eliminar Operador"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      )}
+                        {user.username !== 'admin' && (
+                          <button
+                            type="button"
+                            onClick={() => setUserToDelete(user)}
+                            className="px-1.5 py-0.5 text-[#b91c1c] hover:bg-red-50 font-bold cursor-pointer"
+                            title="Eliminar Operador"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -472,55 +451,51 @@ export const UsersManagementView: React.FC = () => {
           </div>
         </div>
       )}
-      {/* Modal: Confirmar Vaciar Todos los Módulos */}
-      {isWipeModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="bg-[#ece9d8] border-2 border-[#b91c1c] w-full max-w-md shadow-2xl overflow-hidden">
-            <div className="bg-[#b91c1c] text-white px-3 py-1.5 flex items-center justify-between text-xs font-bold">
-              <span className="flex items-center gap-1.5">
-                <AlertTriangle className="w-4 h-4" />
-                <span>Confirmar Limpieza Total del Sistema</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => !isWiping && setIsWipeModalOpen(false)}
-                className="w-5 h-5 bg-[#7f1d1d] text-white font-bold flex items-center justify-center cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-            <div className="p-4 space-y-3 text-xs text-slate-900">
-              <p className="font-semibold text-[#991b1b]">
-                Esta acción eliminará permanentemente todos los registros en Firestore y en el navegador:
-              </p>
-              <ul className="list-disc pl-5 space-y-1 text-slate-700">
-                <li>Almacén, productos, seriales ONT y movimientos</li>
-                <li>Proveedores, clientes, facturas de venta y cuadres de caja</li>
-                <li>Devoluciones, reemplazos y categorías personalizadas</li>
-                <li>Operadores adicionales (se conservará únicamente tu usuario Administrador)</li>
-              </ul>
-              <div className="flex justify-end gap-2 pt-2 border-t border-[#c8c3b4]">
-                <button
-                  type="button"
-                  disabled={isWiping}
-                  onClick={() => setIsWipeModalOpen(false)}
-                  className="tpv-btn-bevel px-3.5 py-1.5 font-semibold cursor-pointer disabled:opacity-50"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  disabled={isWiping}
-                  onClick={handleConfirmWipeAll}
-                  className="px-4 py-1.5 font-bold bg-[#b91c1c] hover:bg-[#991b1b] text-white cursor-pointer disabled:opacity-50"
-                >
-                  {isWiping ? 'Borrando todo...' : 'Sí, Borrar Todo y Empezar de Cero'}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Modal Doble Confirmación: Eliminar Operador */}
+      <ConfirmDeleteModal
+        isOpen={Boolean(userToDelete)}
+        title="Eliminar Operador"
+        warningTitle="Se eliminará el acceso de este operador"
+        description={
+          userToDelete
+            ? `El operador "${userToDelete.name}" (@${userToDelete.username}) perderá acceso al sistema.`
+            : ''
+        }
+        secondWarningQuestion={
+          userToDelete
+            ? `¿Está seguro de eliminar al operador "${userToDelete.name}" (@${userToDelete.username})?`
+            : '¿Está seguro de eliminar este operador?'
+        }
+        onCancel={() => setUserToDelete(null)}
+        onConfirm={() => {
+          if (!userToDelete) return;
+          deleteOperatorUser(userToDelete.id);
+          setUserToDelete(null);
+        }}
+      />
+
+      {/* Modal Doble Confirmación: Vaciar Todos los Módulos */}
+      <ConfirmDeleteModal
+        isOpen={isWipeModalOpen}
+        title="Limpieza Total del Sistema"
+        warningTitle="Esta acción eliminará permanentemente todos los registros"
+        description="Se borrarán permanentemente todos los registros en Firestore y en el navegador."
+        details={
+          <ul className="list-disc pl-5 space-y-1 text-slate-700 text-[11px]">
+            <li>Almacén, productos, seriales ONT y movimientos</li>
+            <li>Proveedores, clientes, facturas de venta y cuadres de caja</li>
+            <li>Devoluciones, reemplazos y categorías personalizadas</li>
+            <li>Operadores adicionales (se conservará únicamente tu usuario Administrador)</li>
+          </ul>
+        }
+        secondWarningQuestion="¿Está seguro de eliminar TODOS los datos del sistema y empezar de cero?"
+        firstConfirmLabel="Continuar"
+        finalConfirmLabel="Sí, Borrar Todo y Empezar de Cero"
+        loadingLabel="Borrando todo..."
+        isLoading={isWiping}
+        onCancel={() => setIsWipeModalOpen(false)}
+        onConfirm={handleConfirmWipeAll}
+      />
     </div>
   );
 };

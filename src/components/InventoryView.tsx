@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useInventory } from '../context/InventoryContext';
 import { Product, ProductCategory } from '../types/inventory';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 
 interface InventoryViewProps {
   onOpenEntry: () => void;
@@ -67,7 +68,12 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onOpenEntry }) => 
   const [isClearingSerials, setIsClearingSerials] = useState(false);
   const [isConfirmClearModelSerials, setIsConfirmClearModelSerials] = useState(false);
   const [isClearingModelSerials, setIsClearingModelSerials] = useState(false);
-  const [confirmDeleteUnitId, setConfirmDeleteUnitId] = useState<string | null>(null);
+  const [unitToDelete, setUnitToDelete] = useState<{
+    id: string;
+    serialNumber: string;
+    macAddress?: string;
+    productName?: string;
+  } | null>(null);
   const [deletingUnitId, setDeletingUnitId] = useState<string | null>(null);
   const [serialActionFeedback, setSerialActionFeedback] = useState<{
     type: 'success' | 'error';
@@ -101,7 +107,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onOpenEntry }) => 
     try {
       const removedCount = await clearAllONTUnitsStock();
       setIsConfirmClearSerialsOpen(false);
-      setConfirmDeleteUnitId(null);
+      setUnitToDelete(null);
       setSerialActionFeedback({
         type: 'success',
         text: `Se eliminaron ${removedCount} registros de Seriales (S/N) y MAC. El stock de equipos serializados quedó en 0.`,
@@ -124,7 +130,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onOpenEntry }) => 
     setSerialActionFeedback(null);
     try {
       await deleteONTUnit(unitId);
-      setConfirmDeleteUnitId(null);
+      setUnitToDelete(null);
       setSerialActionFeedback({
         type: 'success',
         text: `Serial ${serialNumber} eliminado del almacén y sincronizado en la nube.`,
@@ -148,7 +154,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onOpenEntry }) => 
     try {
       const removedCount = await clearProductONTUnitsStock(productId);
       setIsConfirmClearModelSerials(false);
-      setConfirmDeleteUnitId(null);
+      setUnitToDelete(null);
       setSerialActionFeedback({
         type: 'success',
         text: `Se eliminaron ${removedCount} seriales y MAC de "${productName}". Su stock quedó en 0.`,
@@ -728,36 +734,22 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onOpenEntry }) => 
                           {u.recipient || '—'}
                         </td>
                         <td className="py-2 px-3 text-center">
-                          {confirmDeleteUnitId === u.id ? (
-                            <div className="inline-flex items-center gap-1">
-                              <button
-                                type="button"
-                                disabled={deletingUnitId === u.id}
-                                onClick={() => handleDeleteSingleUnit(u.id, u.serialNumber)}
-                                className="px-2 py-0.5 text-[10px] font-bold bg-[#dc2626] text-white border border-[#991b1b] cursor-pointer disabled:opacity-50"
-                              >
-                                {deletingUnitId === u.id ? 'Borrando...' : 'Confirmar'}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={deletingUnitId === u.id}
-                                onClick={() => setConfirmDeleteUnitId(null)}
-                                className="tpv-btn-bevel px-1.5 py-0.5 text-[10px] font-semibold cursor-pointer"
-                              >
-                                No
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteUnitId(u.id)}
-                              title={`Eliminar S/N ${u.serialNumber}`}
-                              className="tpv-btn-bevel px-2 py-0.5 text-[11px] text-[#b91c1c] hover:bg-[#fee2e2] inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                              <span>Eliminar</span>
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setUnitToDelete({
+                                id: u.id,
+                                serialNumber: u.serialNumber,
+                                macAddress: u.macAddress,
+                                productName: u.productName,
+                              })
+                            }
+                            title={`Eliminar S/N ${u.serialNumber}`}
+                            className="tpv-btn-bevel px-2 py-0.5 text-[11px] text-[#b91c1c] hover:bg-[#fee2e2] inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Eliminar</span>
+                          </button>
                         </td>
                       </tr>
                     ))
@@ -866,41 +858,16 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onOpenEntry }) => 
                   Ubicación: <strong>{inspectedProduct.shelfLocation}</strong>
                 </span>
                 <div className="flex items-center gap-2">
-                  {ontUnits.some((u) => u.productId === inspectedProduct.id) &&
-                    (!isConfirmClearModelSerials ? (
-                      <button
-                        type="button"
-                        onClick={() => setIsConfirmClearModelSerials(true)}
-                        className="px-2.5 py-1 text-[11px] font-bold bg-[#dc2626] hover:bg-[#b91c1c] text-white border border-[#991b1b] flex items-center gap-1 cursor-pointer"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                        <span>Eliminar Todos los Seriales y MAC de este Equipo</span>
-                      </button>
-                    ) : (
-                      <div className="flex items-center gap-1 bg-[#fef2f2] border border-[#fca5a5] px-2 py-1">
-                        <span className="text-[11px] font-bold text-[#991b1b]">
-                          ¿Borrar todos ({ontUnits.filter((u) => u.productId === inspectedProduct.id).length})?
-                        </span>
-                        <button
-                          type="button"
-                          disabled={isClearingModelSerials}
-                          onClick={() =>
-                            handleClearModelSerials(inspectedProduct.id, inspectedProduct.name)
-                          }
-                          className="px-2 py-0.5 text-[10px] font-bold bg-[#dc2626] text-white border border-[#991b1b] cursor-pointer disabled:opacity-50"
-                        >
-                          {isClearingModelSerials ? 'Borrando...' : 'Sí, Vaciar'}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isClearingModelSerials}
-                          onClick={() => setIsConfirmClearModelSerials(false)}
-                          className="tpv-btn-bevel px-2 py-0.5 text-[10px] font-semibold cursor-pointer"
-                        >
-                          Cancelar
-                        </button>
-                      </div>
-                    ))}
+                  {ontUnits.some((u) => u.productId === inspectedProduct.id) && (
+                    <button
+                      type="button"
+                      onClick={() => setIsConfirmClearModelSerials(true)}
+                      className="px-2.5 py-1 text-[11px] font-bold bg-[#dc2626] hover:bg-[#b91c1c] text-white border border-[#991b1b] flex items-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Eliminar Todos los Seriales y MAC de este Equipo</span>
+                    </button>
+                  )}
                 </div>
               </div>
               <div className="bg-white border border-[#94a3b8] divide-y divide-[#e5e7eb] max-h-72 overflow-y-auto">
@@ -923,7 +890,14 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onOpenEntry }) => 
                       <button
                         type="button"
                         disabled={deletingUnitId === ont.id}
-                        onClick={() => handleDeleteSingleUnit(ont.id, ont.serialNumber)}
+                        onClick={() =>
+                          setUnitToDelete({
+                            id: ont.id,
+                            serialNumber: ont.serialNumber,
+                            macAddress: ont.macAddress,
+                            productName: inspectedProduct.name,
+                          })
+                        }
                         title={`Eliminar S/N ${ont.serialNumber}`}
                         className="tpv-btn-bevel px-1.5 py-0.5 text-[10px] text-[#b91c1c] hover:bg-[#fee2e2] cursor-pointer disabled:opacity-50"
                       >
@@ -1183,62 +1157,96 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onOpenEntry }) => 
           </div>
         </div>
       )}
-      {/* MODAL: CONFIRMAR ELIMINACIÓN TOTAL DE SERIALES Y MAC */}
-      {isConfirmClearSerialsOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="bg-[#ece9d8] border-2 border-[#0b3c75] w-full max-w-md shadow-2xl overflow-hidden">
-            <div className="tpv-titlebar px-3 py-1.5 flex items-center justify-between text-xs font-bold">
-              <span className="flex items-center gap-1.5">
-                <AlertTriangle className="w-3.5 h-3.5 text-[#fde047]" />
-                Confirmar Eliminación de Stock S/N y MAC
-              </span>
-              <button
-                type="button"
-                disabled={isClearingSerials}
-                onClick={() => setIsConfirmClearSerialsOpen(false)}
-                className="w-5 h-5 bg-[#e0522b] text-white font-bold flex items-center justify-center cursor-pointer disabled:opacity-50"
-              >
-                ✕
-              </button>
-            </div>
-            <div className="p-4 space-y-3 text-xs text-slate-900">
-              <div className="bg-[#fef2f2] border border-[#fca5a5] p-3 text-[#7f1d1d] space-y-1.5">
-                <p className="font-bold text-sm">
-                  ¿Eliminar todo el stock de Seriales (S/N) y Direcciones MAC?
-                </p>
-                <p>
-                  Se eliminarán permanentemente <strong>{ontUnits.length} registros</strong> de
-                  unidades serializadas tanto en este equipo como en la nube.
-                </p>
-                <p>
-                  El stock de todos los artículos con control S/N &amp; MAC (ONT / CPE / Equipos)
-                  quedará en <strong>0</strong>. Los demás módulos (Ventas, Cuadre de Caja,
-                  Proveedores y Catálogo) no se modificarán.
-                </p>
+      {/* Modal Doble Confirmación: Eliminar Serial Individual */}
+      <ConfirmDeleteModal
+        isOpen={Boolean(unitToDelete)}
+        title="Eliminar Serial / MAC"
+        warningTitle="Se eliminará esta unidad del almacén"
+        description="El equipo será eliminado del stock serializado tanto localmente como en la nube."
+        details={
+          unitToDelete ? (
+            <>
+              <div>
+                <span className="text-slate-500">Serial (S/N): </span>
+                <strong className="font-mono text-[#0b3c75]">{unitToDelete.serialNumber}</strong>
               </div>
-              <div className="flex justify-end gap-2 pt-2 border-t border-[#c8c3b4]">
-                <button
-                  type="button"
-                  disabled={isClearingSerials}
-                  onClick={() => setIsConfirmClearSerialsOpen(false)}
-                  className="tpv-btn-bevel px-4 py-1.5 font-semibold cursor-pointer disabled:opacity-50"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  disabled={isClearingSerials}
-                  onClick={handleClearAllSerials}
-                  className="px-4 py-1.5 font-bold bg-[#dc2626] hover:bg-[#b91c1c] text-white border border-[#991b1b] flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>{isClearingSerials ? 'Eliminando...' : 'Sí, Eliminar Todo el Stock'}</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+              {unitToDelete.macAddress && (
+                <div>
+                  <span className="text-slate-500">Dirección MAC: </span>
+                  <strong className="font-mono">{unitToDelete.macAddress}</strong>
+                </div>
+              )}
+              {unitToDelete.productName && (
+                <div>
+                  <span className="text-slate-500">Equipo: </span>
+                  <strong>{unitToDelete.productName}</strong>
+                </div>
+              )}
+            </>
+          ) : undefined
+        }
+        secondWarningQuestion={
+          unitToDelete
+            ? `¿Está seguro de eliminar el serial ${unitToDelete.serialNumber}?`
+            : '¿Está seguro de eliminar este serial?'
+        }
+        isLoading={Boolean(unitToDelete && deletingUnitId === unitToDelete.id)}
+        onCancel={() => setUnitToDelete(null)}
+        onConfirm={async () => {
+          if (!unitToDelete) return;
+          await handleDeleteSingleUnit(unitToDelete.id, unitToDelete.serialNumber);
+        }}
+      />
+
+      {/* Modal Doble Confirmación: Eliminar Todos los Seriales de un Equipo */}
+      <ConfirmDeleteModal
+        isOpen={Boolean(isConfirmClearModelSerials && inspectedProduct)}
+        title="Eliminar Seriales del Equipo"
+        warningTitle="Se eliminarán todos los seriales y MAC de este modelo"
+        description={
+          inspectedProduct ? (
+            <>
+              Se borrarán{' '}
+              <strong>
+                {ontUnits.filter((u) => u.productId === inspectedProduct.id).length} seriales y MAC
+              </strong>{' '}
+              del equipo <strong>{inspectedProduct.name}</strong> y su stock quedará en 0.
+            </>
+          ) : (
+            ''
+          )
+        }
+        secondWarningQuestion={
+          inspectedProduct
+            ? `¿Está seguro de eliminar todos los seriales y MAC de "${inspectedProduct.name}"?`
+            : '¿Está seguro de eliminar todos los seriales de este equipo?'
+        }
+        isLoading={isClearingModelSerials}
+        onCancel={() => setIsConfirmClearModelSerials(false)}
+        onConfirm={async () => {
+          if (!inspectedProduct) return;
+          await handleClearModelSerials(inspectedProduct.id, inspectedProduct.name);
+        }}
+      />
+
+      {/* Modal Doble Confirmación: Vaciar Todo el Stock de Seriales y MAC */}
+      <ConfirmDeleteModal
+        isOpen={isConfirmClearSerialsOpen}
+        title="Eliminar Todo el Stock de Seriales y MAC"
+        warningTitle="Se eliminará todo el stock serializado del almacén"
+        description={
+          <>
+            Se eliminarán permanentemente <strong>{ontUnits.length} registros</strong> de unidades
+            serializadas tanto en este equipo como en la nube. El stock de todos los equipos
+            serializados quedará en <strong>0</strong>.
+          </>
+        }
+        secondWarningQuestion={`¿Está seguro de eliminar los ${ontUnits.length} seriales y direcciones MAC de todo el stock?`}
+        finalConfirmLabel="Sí, Estoy Seguro — Eliminar Todo el Stock"
+        isLoading={isClearingSerials}
+        onCancel={() => setIsConfirmClearSerialsOpen(false)}
+        onConfirm={handleClearAllSerials}
+      />
     </div>
   );
 };

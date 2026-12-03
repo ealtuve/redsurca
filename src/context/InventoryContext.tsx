@@ -132,6 +132,16 @@ export interface GlobalSearchIntent {
   ts: number;
 }
 
+export interface CustomerMovementsSummary {
+  internetPaymentsCount: number;
+  salesCount: number;
+  installationsCount: number;
+  warrantiesCount: number;
+  totalCount: number;
+  canDelete: boolean;
+  reason: string;
+}
+
 interface InventoryContextType {
   // Theme mode ('dark' | 'soft' | 'light') & reversible UI mode ('modern' | 'classic')
   themeMode: ThemeMode;
@@ -215,6 +225,7 @@ interface InventoryContextType {
   // Registered Customers Directory
   customers: CustomerRecord[];
   saveCustomer: (customerData: CustomerInfo, existingId?: string) => Promise<CustomerRecord>;
+  getCustomerMovementsSummary: (cust: CustomerRecord) => CustomerMovementsSummary;
   deleteCustomer: (customerId: string) => Promise<void>;
 
   // Internet Plans & Payments + Auto Cutoff
@@ -660,6 +671,13 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       return [];
     }
   });
+
+  const salesRef = useRef<SaleInvoice[]>(sales);
+  salesRef.current = sales;
+  const installationOrdersRef = useRef<InstallationOrder[]>(installationOrders);
+  installationOrdersRef.current = installationOrders;
+  const warrantyReturnsRef = useRef<WarrantyReturn[]>(warrantyReturns);
+  warrantyReturnsRef.current = warrantyReturns;
 
   const [technicians, setTechnicians] = useState<Technician[]>(() => {
     try {
@@ -1970,9 +1988,84 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     return record;
   };
 
-  // Delete a customer permanently from local state and Firestore
+  // Summarize all movements registered for a customer across all modules
+  const getCustomerMovementsSummary = (cust: CustomerRecord): CustomerMovementsSummary => {
+    const normDoc = (cust.idDoc || '').trim().toUpperCase();
+    const normName = (cust.name || '').trim().toUpperCase();
+
+    const matchesCustomerInfo = (info?: CustomerInfo): boolean => {
+      if (!info) return false;
+      const infoDoc = (info.idDoc || '').trim().toUpperCase();
+      if (normDoc && infoDoc) return infoDoc === normDoc;
+      if (!infoDoc && normName) {
+        return (info.name || '').trim().toUpperCase() === normName;
+      }
+      return false;
+    };
+
+    const internetPaymentsCount = internetPaymentsRef.current.filter((p) => {
+      if (p.customerId === cust.id) return true;
+      const pDoc = (p.customerIdDoc || '').trim().toUpperCase();
+      if (normDoc && pDoc) return pDoc === normDoc;
+      if (!pDoc && normName) {
+        return (p.customerName || '').trim().toUpperCase() === normName;
+      }
+      return false;
+    }).length;
+
+    const salesCount = salesRef.current.filter((s) => matchesCustomerInfo(s.customer)).length;
+    const installationsCount = installationOrdersRef.current.filter((o) =>
+      matchesCustomerInfo(o.customer)
+    ).length;
+    const warrantiesCount = warrantyReturnsRef.current.filter((w) =>
+      matchesCustomerInfo(w.customer)
+    ).length;
+
+    const totalCount =
+      internetPaymentsCount + salesCount + installationsCount + warrantiesCount;
+    const canDelete = totalCount === 0;
+
+    let reason = '';
+    if (!canDelete) {
+      const parts: string[] = [];
+      if (internetPaymentsCount > 0) {
+        parts.push(`${internetPaymentsCount} pago(s) de internet`);
+      }
+      if (salesCount > 0) {
+        parts.push(`${salesCount} factura(s) de venta`);
+      }
+      if (installationsCount > 0) {
+        parts.push(`${installationsCount} orden(es) de instalación`);
+      }
+      if (warrantiesCount > 0) {
+        parts.push(`${warrantiesCount} garantía(s)/devolución(es)`);
+      }
+      reason = `No se puede eliminar este cliente porque tiene movimientos registrados (${parts.join(', ')}).`;
+    }
+
+    return {
+      internetPaymentsCount,
+      salesCount,
+      installationsCount,
+      warrantiesCount,
+      totalCount,
+      canDelete,
+      reason,
+    };
+  };
+
+  // Delete a customer permanently from local state and Firestore ONLY IF they have 0 movements
   const deleteCustomer = async (customerId: string): Promise<void> => {
-    setCustomers((prev) => prev.filter((c) => c.id !== customerId));
+    const target = customersRef.current.find((c) => c.id === customerId);
+    if (target) {
+      const summary = getCustomerMovementsSummary(target);
+      if (!summary.canDelete) {
+        throw new Error(summary.reason);
+      }
+    }
+    const nextCustomers = customersRef.current.filter((c) => c.id !== customerId);
+    customersRef.current = nextCustomers;
+    setCustomers(nextCustomers);
     await deleteCustomerFromCloud(customerId);
   };
 
@@ -3305,6 +3398,7 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         cancelSaleInvoice,
         customers,
         saveCustomer,
+        getCustomerMovementsSummary,
         deleteCustomer,
         internetPlans,
         saveInternetPlan,

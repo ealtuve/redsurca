@@ -21,6 +21,7 @@ import {
   useInventory,
 } from '../context/InventoryContext';
 import { CustomerContract, CustomerRecord } from '../types/inventory';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 
 interface ContractFormItem {
   id: string;
@@ -84,6 +85,7 @@ export const ClientesView: React.FC = () => {
   const {
     customers,
     saveCustomer,
+    getCustomerMovementsSummary,
     deleteCustomer,
     internetPlans,
     evaluateCustomerServiceStatus,
@@ -515,6 +517,12 @@ export const ClientesView: React.FC = () => {
 
   const handleConfirmDelete = async () => {
     if (!customerToDelete || isDeleting) return;
+    const movSummary = getCustomerMovementsSummary(customerToDelete);
+    if (!movSummary.canDelete) {
+      setFormError(movSummary.reason);
+      setCustomerToDelete(null);
+      return;
+    }
     setIsDeleting(true);
     setFormError(null);
     try {
@@ -1476,15 +1484,33 @@ export const ClientesView: React.FC = () => {
                             <Edit3 className="w-3 h-3" />
                             <span>Modificar</span>
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setCustomerToDelete(cust)}
-                            className="tpv-btn-bevel flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-[#b91c1c] cursor-pointer"
-                            title="Eliminar cliente"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                            <span>Eliminar</span>
-                          </button>
+                          {(() => {
+                            const movSummary = getCustomerMovementsSummary(cust);
+                            return (
+                              <button
+                                type="button"
+                                disabled={!movSummary.canDelete}
+                                onClick={() => {
+                                  if (movSummary.canDelete) {
+                                    setCustomerToDelete(cust);
+                                  }
+                                }}
+                                className={`tpv-btn-bevel flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold ${
+                                  movSummary.canDelete
+                                    ? 'text-[#b91c1c] cursor-pointer'
+                                    : 'text-slate-400 opacity-55 cursor-not-allowed'
+                                }`}
+                                title={
+                                  movSummary.canDelete
+                                    ? 'Eliminar cliente (sin movimientos registrados)'
+                                    : movSummary.reason
+                                }
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>Eliminar</span>
+                              </button>
+                            );
+                          })()}
                         </div>
                       </td>
                     </tr>
@@ -1496,73 +1522,59 @@ export const ClientesView: React.FC = () => {
         </div>
       </div>
 
-      {/* 4. MODAL DE CONFIRMACIÓN DE ELIMINACIÓN ("¿Está seguro de eliminar?") */}
-      {customerToDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="bg-[#ece9d8] border-2 border-[#0b3c75] w-full max-w-md shadow-2xl overflow-hidden">
-            <div className="tpv-titlebar px-3 py-2 flex items-center justify-between text-xs font-bold text-white">
-              <span>Confirmar Eliminación de Cliente</span>
-              <button
-                type="button"
-                onClick={() => setCustomerToDelete(null)}
-                className="w-5 h-5 bg-[#e0522b] text-white font-bold flex items-center justify-center cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="p-4 space-y-3 text-xs">
-              <div className="flex items-start gap-2.5 p-3 bg-[#fee2e2] border border-[#dc2626] text-[#991b1b]">
-                <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
-                <div className="space-y-1">
-                  <div className="font-bold text-sm">
-                    ¿Está seguro de eliminar este cliente?
+      {/* 4. MODAL DE DOBLE CONFIRMACIÓN DE ELIMINACIÓN */}
+      {(() => {
+        const deleteSummary = customerToDelete
+          ? getCustomerMovementsSummary(customerToDelete)
+          : null;
+        return (
+          <ConfirmDeleteModal
+            isOpen={Boolean(customerToDelete)}
+            title="Eliminar Cliente"
+            warningTitle="Se eliminará este cliente del registro"
+            description="Este cliente no tiene movimientos registrados. Esta acción eliminará permanentemente toda la información y contratos asociados."
+            secondWarningQuestion={
+              customerToDelete
+                ? `¿Está seguro de eliminar al cliente "${customerToDelete.name}" (${customerToDelete.idDoc})?`
+                : '¿Está seguro de eliminar este cliente?'
+            }
+            blockedReason={
+              deleteSummary && !deleteSummary.canDelete ? deleteSummary.reason : null
+            }
+            details={
+              customerToDelete && deleteSummary ? (
+                <>
+                  <div>
+                    <span className="text-slate-500">Cédula / RIF: </span>
+                    <strong className="font-mono text-[#0b3c75]">{customerToDelete.idDoc}</strong>
                   </div>
-                  <p className="text-[11px]">
-                    Esta acción eliminará permanentemente toda la información y contratos asociados del registro:
-                  </p>
-                </div>
-              </div>
-
-              <div className="p-2.5 bg-white border border-[#94a3b8] space-y-1">
-                <div>
-                  <span className="text-slate-500">Cédula / RIF: </span>
-                  <strong className="font-mono text-[#0b3c75]">{customerToDelete.idDoc}</strong>
-                </div>
-                <div>
-                  <span className="text-slate-500">Nombre / Razón Social: </span>
-                  <strong className="text-slate-900">{customerToDelete.name}</strong>
-                </div>
-                <div>
-                  <span className="text-slate-500">Contratos registrados: </span>
-                  <strong className="text-slate-900">
-                    {getCustomerContractsList(customerToDelete).length}
-                  </strong>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  disabled={isDeleting}
-                  onClick={() => setCustomerToDelete(null)}
-                  className="tpv-btn-bevel px-4 py-1.5 font-semibold cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  disabled={isDeleting}
-                  onClick={handleConfirmDelete}
-                  className="px-4 py-1.5 bg-[#dc2626] hover:bg-[#b91c1c] text-white border border-[#991b1b] font-bold cursor-pointer disabled:opacity-60"
-                >
-                  {isDeleting ? 'Eliminando...' : 'Sí, Eliminar'}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+                  <div>
+                    <span className="text-slate-500">Nombre / Razón Social: </span>
+                    <strong className="text-slate-900">{customerToDelete.name}</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">Contratos registrados: </span>
+                    <strong className="text-slate-900">
+                      {getCustomerContractsList(customerToDelete).length}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">Movimientos registrados: </span>
+                    <strong className={deleteSummary.canDelete ? 'text-[#15803d]' : 'text-[#b91c1c]'}>
+                      {deleteSummary.totalCount === 0
+                        ? '0 (Apto para eliminar)'
+                        : `${deleteSummary.totalCount} movimiento(s)`}
+                    </strong>
+                  </div>
+                </>
+              ) : undefined
+            }
+            isLoading={isDeleting}
+            onCancel={() => setCustomerToDelete(null)}
+            onConfirm={handleConfirmDelete}
+          />
+        );
+      })()}
     </div>
   );
 };

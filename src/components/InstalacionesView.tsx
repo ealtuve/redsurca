@@ -33,6 +33,7 @@ import {
   SaleInvoice,
   Technician,
 } from '../types/inventory';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 
 const STATUS_BADGES: Record<
   InstallationOrderStatus,
@@ -129,6 +130,7 @@ export const InstalacionesView: React.FC = () => {
 
   const [printOrder, setPrintOrder] = useState<InstallationOrder | null>(null);
   const [orderToCancelOrDelete, setOrderToCancelOrDelete] = useState<InstallationOrder | null>(null);
+  const [orderToDeleteFinal, setOrderToDeleteFinal] = useState<InstallationOrder | null>(null);
   const [showFieldAppLinkModal, setShowFieldAppLinkModal] = useState<boolean>(false);
   const [copiedFieldUrl, setCopiedFieldUrl] = useState<boolean>(false);
   const fieldDirectUrl = useMemo(() => getFieldPortalDirectUrl(), []);
@@ -145,7 +147,7 @@ export const InstalacionesView: React.FC = () => {
   const [techFormActive, setTechFormActive] = useState<boolean>(true);
   const [techFormError, setTechFormError] = useState<string | null>(null);
   const [isSavingTech, setIsSavingTech] = useState<boolean>(false);
-  const [confirmDeleteTechId, setConfirmDeleteTechId] = useState<string | null>(null);
+  const [techToDelete, setTechToDelete] = useState<Technician | null>(null);
 
   // Lista combinada de Técnicos Instaladores activos (Directorio de Técnicos + Operadores con rol 'tecnico')
   const registeredTechnicians = useMemo(() => {
@@ -429,23 +431,28 @@ export const InstalacionesView: React.FC = () => {
     }
   };
 
-  const handleConfirmCancelOrder = async (mode: 'annul' | 'delete') => {
-    if (!orderToCancelOrDelete || isProcessingDelete) return;
+  const handleConfirmCancelOrder = async (
+    mode: 'annul' | 'delete',
+    overrideOrder?: InstallationOrder
+  ) => {
+    const targetOrder = overrideOrder || orderToCancelOrDelete;
+    if (!targetOrder || isProcessingDelete) return;
     setIsProcessingDelete(true);
     setErrorMsg(null);
     try {
       if (mode === 'annul') {
-        await updateInstallationOrder(orderToCancelOrDelete.id, {
+        await updateInstallationOrder(targetOrder.id, {
           status: 'ANULADA',
         });
         setSuccessMsg(
-          `Orden ${orderToCancelOrDelete.orderNumber} anulada. Los equipos facturados vuelven a estar disponibles para nueva orden.`
+          `Orden ${targetOrder.orderNumber} anulada. Los equipos facturados vuelven a estar disponibles para nueva orden.`
         );
       } else {
-        await deleteInstallationOrder(orderToCancelOrDelete.id);
-        setSuccessMsg(`Orden ${orderToCancelOrDelete.orderNumber} eliminada del historial.`);
+        await deleteInstallationOrder(targetOrder.id);
+        setSuccessMsg(`Orden ${targetOrder.orderNumber} eliminada del historial.`);
       }
       setOrderToCancelOrDelete(null);
+      setOrderToDeleteFinal(null);
     } catch (err: any) {
       setErrorMsg(`No se pudo completar la acción: ${err?.message || String(err)}`);
     } finally {
@@ -463,7 +470,7 @@ export const InstalacionesView: React.FC = () => {
     setTechFormSpecialty('');
     setTechFormActive(true);
     setTechFormError(null);
-    setConfirmDeleteTechId(null);
+    setTechToDelete(null);
     setIsTechManagerOpen(true);
   };
 
@@ -475,7 +482,7 @@ export const InstalacionesView: React.FC = () => {
     setTechFormSpecialty(tech.specialty || '');
     setTechFormActive(tech.active);
     setTechFormError(null);
-    setConfirmDeleteTechId(null);
+    setTechToDelete(null);
   };
 
   const handleSaveTechnicianForm = async (e: React.FormEvent) => {
@@ -559,7 +566,7 @@ export const InstalacionesView: React.FC = () => {
         setTechFormSpecialty('');
         setTechFormActive(true);
       }
-      setConfirmDeleteTechId(null);
+      setTechToDelete(null);
     } catch (err: any) {
       setTechFormError(err?.message || String(err));
     }
@@ -1756,7 +1763,11 @@ export const InstalacionesView: React.FC = () => {
               <button
                 type="button"
                 disabled={isProcessingDelete}
-                onClick={() => handleConfirmCancelOrder('delete')}
+                onClick={() => {
+                  const target = orderToCancelOrDelete;
+                  setOrderToCancelOrDelete(null);
+                  setOrderToDeleteFinal(target);
+                }}
                 className="px-3 py-1.5 bg-[#dc2626] text-white font-bold cursor-pointer"
               >
                 Eliminar Definitivamente
@@ -1994,33 +2005,14 @@ export const InstalacionesView: React.FC = () => {
                                 >
                                   Editar
                                 </button>
-                                {confirmDeleteTechId === tech.id ? (
-                                  <div className="inline-flex items-center gap-1 bg-[#fee2e2] px-1.5 py-0.5 border border-[#dc2626]">
-                                    <button
-                                      type="button"
-                                      onClick={() => handleConfirmDeleteTechnician(tech)}
-                                      className="text-[10px] font-bold text-[#991b1b] cursor-pointer"
-                                    >
-                                      ¿Eliminar? Sí
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setConfirmDeleteTechId(null)}
-                                      className="text-[10px] font-bold text-slate-700 cursor-pointer ml-1"
-                                    >
-                                      No
-                                    </button>
-                                  </div>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => setConfirmDeleteTechId(tech.id)}
-                                    className="tpv-btn-bevel px-1.5 py-0.5 text-[10px] font-bold text-[#b91c1c] cursor-pointer"
-                                    title="Eliminar técnico"
-                                  >
-                                    <Trash2 className="w-3 h-3" />
-                                  </button>
-                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setTechToDelete(tech)}
+                                  className="tpv-btn-bevel px-1.5 py-0.5 text-[10px] font-bold text-[#b91c1c] cursor-pointer"
+                                  title="Eliminar técnico"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
                               </div>
                             </td>
                           </tr>
@@ -2047,6 +2039,58 @@ export const InstalacionesView: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Modal Doble Confirmación: Eliminar Orden Definitivamente */}
+      <ConfirmDeleteModal
+        isOpen={Boolean(orderToDeleteFinal)}
+        title="Eliminar Orden de Instalación"
+        warningTitle="Se eliminará permanentemente esta orden del historial"
+        description={
+          orderToDeleteFinal ? (
+            <>
+              Se eliminará de forma permanente la orden{' '}
+              <strong className="font-mono">{orderToDeleteFinal.orderNumber}</strong> (Factura{' '}
+              <strong className="font-mono">{orderToDeleteFinal.invoiceNumber}</strong>).
+            </>
+          ) : (
+            ''
+          )
+        }
+        secondWarningQuestion={
+          orderToDeleteFinal
+            ? `¿Está seguro de eliminar definitivamente la orden ${orderToDeleteFinal.orderNumber}?`
+            : '¿Está seguro de eliminar esta orden?'
+        }
+        finalConfirmLabel="Sí, Estoy Seguro — Eliminar Orden"
+        isLoading={isProcessingDelete}
+        onCancel={() => setOrderToDeleteFinal(null)}
+        onConfirm={async () => {
+          if (!orderToDeleteFinal) return;
+          await handleConfirmCancelOrder('delete', orderToDeleteFinal);
+        }}
+      />
+
+      {/* Modal Doble Confirmación: Eliminar Técnico */}
+      <ConfirmDeleteModal
+        isOpen={Boolean(techToDelete)}
+        title="Eliminar Técnico Instalador"
+        warningTitle="Se eliminará este técnico del directorio"
+        description={
+          techToDelete
+            ? `Se eliminará permanentemente al técnico "${techToDelete.name}" del registro de instaladores.`
+            : ''
+        }
+        secondWarningQuestion={
+          techToDelete
+            ? `¿Está seguro de eliminar al técnico "${techToDelete.name}"?`
+            : '¿Está seguro de eliminar este técnico?'
+        }
+        onCancel={() => setTechToDelete(null)}
+        onConfirm={async () => {
+          if (!techToDelete) return;
+          await handleConfirmDeleteTechnician(techToDelete);
+        }}
+      />
     </div>
   );
 };
