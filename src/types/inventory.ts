@@ -354,6 +354,9 @@ export interface InternetPayment {
   isAdvancePayment?: boolean; // Pago por adelantado de mes o meses futuros (solo Divisas $)
   advanceMonths?: string[]; // Meses cubiertos en el adelanto (YYYY-MM)
   advanceGroupId?: string; // Identificador de grupo si se adelantaron múltiples meses juntos
+  isAgreementOffset?: boolean; // Control mensual de cliente por convenio (sin factura de cobro; rebajado contra gastos)
+  agreementOffsetUSD?: number; // Valor en USD rebajado contra gastos/deuda del convenio
+  agreementExpenseConcept?: string; // Concepto del gasto contra el cual se rebajó el mes
   notes?: string;
   operatorName: string;
   operatorUsername: string;
@@ -379,6 +382,9 @@ export interface CustomerInfo {
   internetPlanName?: string;
   internetServiceStatus?: InternetServiceStatus;
   lastPaidMonth?: string; // YYYY-MM
+  isAgreement?: boolean; // Cliente por convenio (sin factura de cobro; se rebaja contra gastos)
+  agreementMonthlyUSD?: number; // Valor mensual del convenio en USD para rebajar contra gastos
+  agreementNotes?: string; // Concepto / detalle del convenio (ej. alquiler, servicios, gastos)
 }
 
 export interface CustomerRecord extends CustomerInfo {

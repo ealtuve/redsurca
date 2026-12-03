@@ -30,6 +30,7 @@ import {
   ensureClearAx3000MovementsOnce,
   ensureClearAx3000SerialsOnce,
   ensureClearInternetPaymentsAndCustomersOnce,
+  ensureDeletePendingCustomersOnce,
   fetchCategoriesFromCloud,
   fetchDailyCashFromCloud,
   fetchDefectCategoriesFromCloud,
@@ -851,6 +852,19 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             try {
               localStorage.removeItem(STORAGE_KEYS.CUSTOMERS);
               localStorage.removeItem(STORAGE_KEYS.INTERNET_PAYMENTS);
+            } catch {
+              // ignore
+            }
+          }
+
+          const pendingCleanRes = await ensureDeletePendingCustomersOnce();
+          if (pendingCleanRes.cleaned && pendingCleanRes.deletedCustomerIds.length > 0) {
+            const removedSet = new Set(pendingCleanRes.deletedCustomerIds);
+            const remaining = customersRef.current.filter((c) => !removedSet.has(c.id));
+            customersRef.current = remaining;
+            setCustomers(remaining);
+            try {
+              localStorage.setItem(STORAGE_KEYS.CUSTOMERS, JSON.stringify(remaining));
             } catch {
               // ignore
             }
@@ -1951,6 +1965,30 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       customerData.internetServiceStatus ||
       existing?.internetServiceStatus ||
       'ACTIVO';
+    const cleanIsAgreement =
+      customerData.isAgreement !== undefined
+        ? Boolean(customerData.isAgreement)
+        : Boolean(existing?.isAgreement);
+    const cleanAgreementMonthlyUSD =
+      cleanIsAgreement
+        ? Math.max(
+            0,
+            Math.round(
+              ((customerData.agreementMonthlyUSD !== undefined
+                ? Number(customerData.agreementMonthlyUSD)
+                : existing?.agreementMonthlyUSD ?? 20) || 0) * 100
+            ) / 100
+          )
+        : undefined;
+    const cleanAgreementNotes =
+      cleanIsAgreement
+        ? (customerData.agreementNotes !== undefined
+            ? customerData.agreementNotes
+            : existing?.agreementNotes || ''
+          )
+            .trim()
+            .slice(0, 300)
+        : '';
 
     const record: CustomerRecord = {
       id: docId,
@@ -1971,6 +2009,13 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       internetPlanName: cleanPlanName,
       internetServiceStatus: cleanServiceStatus,
       ...(cleanLastPaidMonth ? { lastPaidMonth: cleanLastPaidMonth } : {}),
+      isAgreement: cleanIsAgreement,
+      ...(cleanIsAgreement && cleanAgreementMonthlyUSD !== undefined
+        ? { agreementMonthlyUSD: cleanAgreementMonthlyUSD }
+        : {}),
+      ...(cleanIsAgreement && cleanAgreementNotes
+        ? { agreementNotes: cleanAgreementNotes }
+        : {}),
       createdAt: existing?.createdAt || nowIso,
       updatedAt: nowIso,
     };
@@ -2236,7 +2281,8 @@ export const InventoryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       .toString(36)
       .substring(2, 5)
       .toUpperCase()}`;
-    const receiptNumber = `REC-${new Date().getFullYear()}-${String(internetPaymentsRef.current.length + 1).padStart(4, '0')}`;
+    const receiptPrefix = paymentData.isAgreementOffset ? 'CONV' : 'REC';
+    const receiptNumber = `${receiptPrefix}-${new Date().getFullYear()}-${String(internetPaymentsRef.current.length + 1).padStart(4, '0')}`;
 
     const newPayment: InternetPayment = {
       ...paymentData,

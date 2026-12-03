@@ -114,7 +114,10 @@ service cloud.firestore {
         (!('internetPlanId' in incoming()) || incoming().internetPlanId == null || (incoming().internetPlanId is string && incoming().internetPlanId.size() <= 128)) &&
         (!('internetPlanName' in incoming()) || incoming().internetPlanName == null || (incoming().internetPlanName is string && incoming().internetPlanName.size() <= 120)) &&
         (!('internetServiceStatus' in incoming()) || incoming().internetServiceStatus == null || incoming().internetServiceStatus in ['ACTIVO', 'CORTADO', 'PENDIENTE']) &&
-        (!('lastPaidMonth' in incoming()) || incoming().lastPaidMonth == null || (incoming().lastPaidMonth is string && incoming().lastPaidMonth.size() <= 16));
+        (!('lastPaidMonth' in incoming()) || incoming().lastPaidMonth == null || (incoming().lastPaidMonth is string && incoming().lastPaidMonth.size() <= 16)) &&
+        (!('isAgreement' in incoming()) || incoming().isAgreement is bool) &&
+        (!('agreementMonthlyUSD' in incoming()) || incoming().agreementMonthlyUSD == null || (incoming().agreementMonthlyUSD is number && incoming().agreementMonthlyUSD >= 0)) &&
+        (!('agreementNotes' in incoming()) || incoming().agreementNotes == null || (incoming().agreementNotes is string && incoming().agreementNotes.size() <= 300));
       allow delete: if isValidId(customerId);
     }
 
@@ -187,7 +190,10 @@ service cloud.firestore {
         incoming().totalDueUSD is number && incoming().totalDueUSD >= 0 &&
         incoming().paidUSD is number && incoming().paidUSD >= 0 &&
         incoming().remainingUSD is number && incoming().remainingUSD >= 0 &&
-        incoming().status in ['PAGADO', 'ABONO_CREDITO'];
+        incoming().status in ['PAGADO', 'ABONO_CREDITO'] &&
+        (!('isAgreementOffset' in incoming()) || incoming().isAgreementOffset is bool) &&
+        (!('agreementOffsetUSD' in incoming()) || incoming().agreementOffsetUSD == null || (incoming().agreementOffsetUSD is number && incoming().agreementOffsetUSD >= 0)) &&
+        (!('agreementExpenseConcept' in incoming()) || incoming().agreementExpenseConcept == null || (incoming().agreementExpenseConcept is string && incoming().agreementExpenseConcept.size() <= 300));
       allow delete: if isValidId(paymentId);
     }
 

@@ -11,6 +11,7 @@ import {
   Eye,
   FastForward,
   FileText,
+  Handshake,
   Layers,
   Plus,
   Printer,
@@ -37,6 +38,7 @@ import {
   InternetServiceStatus,
   InternetSplitPayment,
 } from '../types/inventory';
+import { AgreementControlModal } from './AgreementControlModal';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 
 type SubTab =
@@ -210,7 +212,6 @@ export const PagosInternetView: React.FC = () => {
     settleInternetCreditPayment,
     deleteInternetPayment,
     deleteInternetPaymentsBatch,
-    clearAllInternetPaymentsAndCustomers,
     evaluateCustomerServiceStatus,
     runMidnightCutoffCheck,
     exchangeRate,
@@ -290,7 +291,6 @@ export const PagosInternetView: React.FC = () => {
     paymentIds: string[];
     resetLegacyPaidCustomers?: boolean;
     customerIdsToReset?: string[];
-    wipeAllInternetAndCustomers?: boolean;
   } | null>(null);
 
   // 6 fractional payment methods inputs
@@ -332,6 +332,9 @@ export const PagosInternetView: React.FC = () => {
   const [qrRegDate, setQrRegDate] = useState<string>(todayStr);
   const [qrCutoffDay, setQrCutoffDay] = useState<string>('10');
   const [qrPlanId, setQrPlanId] = useState<string>(defaultPlan.id);
+  const [qrIsAgreement, setQrIsAgreement] = useState<boolean>(false);
+  const [qrAgreementMonthlyUSD, setQrAgreementMonthlyUSD] = useState<string>('20.00');
+  const [qrAgreementNotes, setQrAgreementNotes] = useState<string>('');
   const [isSavingQuickClient, setIsSavingQuickClient] = useState<boolean>(false);
   const [quickClientError, setQuickClientError] = useState<string | null>(null);
 
@@ -350,11 +353,15 @@ export const PagosInternetView: React.FC = () => {
   const [editRegDate, setEditRegDate] = useState<string>(todayStr);
   const [editCutoffDay, setEditCutoffDay] = useState<string>('10');
   const [editPlanId, setEditPlanId] = useState<string>(defaultPlan.id);
+  const [editIsAgreement, setEditIsAgreement] = useState<boolean>(false);
+  const [editAgreementMonthlyUSD, setEditAgreementMonthlyUSD] = useState<string>('20.00');
+  const [editAgreementNotes, setEditAgreementNotes] = useState<string>('');
   const [editContracts, setEditContracts] = useState<CustomerContract[]>([]);
   const [isSavingEditClient, setIsSavingEditClient] = useState<boolean>(false);
   const [editClientError, setEditClientError] = useState<string | null>(null);
   const [customerToDelete, setCustomerToDelete] = useState<CustomerRecord | null>(null);
   const [isDeletingCustomer, setIsDeletingCustomer] = useState<boolean>(false);
+  const [agreementModalCustomer, setAgreementModalCustomer] = useState<CustomerRecord | null>(null);
 
   // --- SUBTAB 2: PLANES DE INTERNET ---
   const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
@@ -1083,6 +1090,9 @@ export const PagosInternetView: React.FC = () => {
     setQrRegDate(todayStr);
     setQrCutoffDay('10');
     setQrPlanId(defaultPlan.id);
+    setQrIsAgreement(false);
+    setQrAgreementMonthlyUSD('20.00');
+    setQrAgreementNotes('');
     setIsQuickRegisterOpen(true);
   };
 
@@ -1104,6 +1114,11 @@ export const PagosInternetView: React.FC = () => {
     );
     setQrCutoffDay(String(cust.cutoffDay || 10));
     setQrPlanId(cust.internetPlanId || defaultPlan.id);
+    setQrIsAgreement(Boolean(cust.isAgreement));
+    setQrAgreementMonthlyUSD(
+      cust.agreementMonthlyUSD !== undefined ? String(cust.agreementMonthlyUSD) : '20.00'
+    );
+    setQrAgreementNotes(cust.agreementNotes || '');
   };
 
   const handleSaveQuickClient = async (e: React.FormEvent) => {
@@ -1194,6 +1209,13 @@ export const PagosInternetView: React.FC = () => {
             cutoffDate: computeDefaultCutoffDate(qrRegDate || todayStr, cutoffNum),
             internetPlanId: chosenPlan.id,
             internetPlanName: chosenPlan.name,
+            isAgreement: qrIsAgreement,
+            ...(qrIsAgreement
+              ? {
+                  agreementMonthlyUSD: round2(Math.max(0, parseAmount(qrAgreementMonthlyUSD))),
+                  agreementNotes: qrAgreementNotes.trim().slice(0, 300),
+                }
+              : {}),
             internetServiceStatus: evaluateCustomerServiceStatus({
               ...qrExistingCustomer,
               registrationDate: qrRegDate || todayStr,
@@ -1258,6 +1280,13 @@ export const PagosInternetView: React.FC = () => {
         cutoffDate: computeDefaultCutoffDate(qrRegDate || todayStr, cutoffNum),
         internetPlanId: chosenPlan.id,
         internetPlanName: chosenPlan.name,
+        isAgreement: qrIsAgreement,
+        ...(qrIsAgreement
+          ? {
+              agreementMonthlyUSD: round2(Math.max(0, parseAmount(qrAgreementMonthlyUSD))),
+              agreementNotes: qrAgreementNotes.trim().slice(0, 300),
+            }
+          : {}),
         internetServiceStatus: 'PENDIENTE',
       });
 
@@ -1265,7 +1294,9 @@ export const PagosInternetView: React.FC = () => {
       setClientSearch(saved.name);
       handleSelectCustomer(saved);
       setFeedbackSuccess(
-        `Cliente "${saved.name}" registrado con corte día ${cutoffNum} a medianoche. Ya puede registrar su pago.`
+        saved.isAgreement
+          ? `Cliente por Convenio "${saved.name}" registrado (sin factura de cobro). Puede gestionar sus meses de rebaja contra gastos desde Control de Convenio.`
+          : `Cliente "${saved.name}" registrado con corte día ${cutoffNum} a medianoche. Ya puede registrar su pago.`
       );
     } catch (err: any) {
       setQuickClientError(`Error al registrar cliente: ${err?.message || String(err)}`);
@@ -1287,6 +1318,11 @@ export const PagosInternetView: React.FC = () => {
     );
     setEditCutoffDay(String(cust.cutoffDay || 10));
     setEditPlanId(cust.internetPlanId || defaultPlan.id);
+    setEditIsAgreement(Boolean(cust.isAgreement));
+    setEditAgreementMonthlyUSD(
+      cust.agreementMonthlyUSD !== undefined ? String(cust.agreementMonthlyUSD) : '20.00'
+    );
+    setEditAgreementNotes(cust.agreementNotes || '');
 
     const existingContracts = getCustomerContractsList(cust);
     if (existingContracts.length > 0) {
@@ -1406,6 +1442,13 @@ export const PagosInternetView: React.FC = () => {
           cutoffDate: computeDefaultCutoffDate(finalRegDate, cutoffNum),
           internetPlanId: chosenPlan.id,
           internetPlanName: chosenPlan.name,
+          isAgreement: editIsAgreement,
+          ...(editIsAgreement
+            ? {
+                agreementMonthlyUSD: round2(Math.max(0, parseAmount(editAgreementMonthlyUSD))),
+                agreementNotes: editAgreementNotes.trim().slice(0, 300),
+              }
+            : {}),
           internetServiceStatus: evaluateCustomerServiceStatus({
             ...editingCustomer,
             registrationDate: finalRegDate,
@@ -2804,10 +2847,10 @@ export const PagosInternetView: React.FC = () => {
             type="button"
             onClick={() => setSubTab('gestion_pagos')}
             className={`px-3 py-1.5 font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-              subTab === 'gestion_pagos' ? 'tpv-btn-active' : 'tpv-btn-bevel text-[#991b1b]'
+              subTab === 'gestion_pagos' ? 'tpv-btn-active' : 'tpv-btn-bevel text-[#0b3c75]'
             }`}
           >
-            <Trash2 className="w-3.5 h-3.5" />
+            <Receipt className="w-3.5 h-3.5" />
             <span>Pagados / Pendientes</span>
             <span className="font-mono tabular-nums text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200 text-slate-900">
               {internetPayments.length}
@@ -3260,6 +3303,14 @@ export const PagosInternetView: React.FC = () => {
                             {selStatus}
                           </span>
                         )}
+                        {selectedCustomer.isAgreement && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold bg-[#eef2ff] text-[#312e81] border border-[#6366f1]">
+                            <Handshake className="w-3 h-3" />
+                            <span>
+                              CONVENIO · ${(selectedCustomer.agreementMonthlyUSD ?? 20).toFixed(2)}/mes (Sin factura)
+                            </span>
+                          </span>
+                        )}
                       </div>
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-slate-700">
                         <span>
@@ -3283,7 +3334,18 @@ export const PagosInternetView: React.FC = () => {
                     </div>
 
                     <div className="flex items-center gap-1.5 flex-wrap shrink-0">
-                      {(isAdvanceMode || !isCurrentMonthAlreadyCovered) && (
+                      {selectedCustomer.isAgreement && (
+                        <button
+                          type="button"
+                          onClick={() => setAgreementModalCustomer(selectedCustomer)}
+                          className="px-2.5 py-1 text-[11px] font-bold bg-[#4338ca] hover:bg-[#3730a3] text-white border border-[#312e81] flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                          title="Controlar meses rebajados contra gastos (sin factura de cobro)"
+                        >
+                          <Handshake className="w-3.5 h-3.5" />
+                          <span>Control Convenio</span>
+                        </button>
+                      )}
+                      {!selectedCustomer.isAgreement && (isAdvanceMode || !isCurrentMonthAlreadyCovered) && (
                         <button
                           type="button"
                           onClick={() => {
@@ -3336,6 +3398,37 @@ export const PagosInternetView: React.FC = () => {
                       </button>
                     </div>
                   </div>
+
+                  {/* BANNER DEDICADO SI ES CLIENTE POR CONVENIO / CANJE */}
+                  {selectedCustomer.isAgreement && (
+                    <div className="p-3 bg-[#eef2ff] border-2 border-[#4338ca] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+                      <div className="space-y-0.5 text-[#312e81]">
+                        <div className="font-extrabold flex items-center gap-1.5">
+                          <Handshake className="w-4 h-4 text-[#4338ca] shrink-0" />
+                          <span>
+                            Cliente por Convenio / Canje — No genera factura de cobro ni suma a caja
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-700">
+                          Valor mensual referencial:{' '}
+                          <strong className="font-mono text-[#312e81]">
+                            ${(selectedCustomer.agreementMonthlyUSD ?? 20).toFixed(2)} USD
+                          </strong>
+                          {selectedCustomer.agreementNotes ? (
+                            <> · Concepto: <strong>{selectedCustomer.agreementNotes}</strong></>
+                          ) : null}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setAgreementModalCustomer(selectedCustomer)}
+                        className="px-4 py-2 font-extrabold text-xs bg-[#4338ca] hover:bg-[#3730a3] text-white border border-[#312e81] flex items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+                      >
+                        <Handshake className="w-4 h-4" />
+                        <span>Registrar / Ver Meses de Convenio</span>
+                      </button>
+                    </div>
+                  )}
 
                   {/* SELECTOR DE CONTRATOS — SOLO SI EL CLIENTE TIENE 2 O MÁS CONTRATOS */}
                   {customerContracts.length > 1 && (
@@ -3685,7 +3778,28 @@ export const PagosInternetView: React.FC = () => {
                     </div>
                   )}
 
-                  {/* BARRA DE ACCIÓN PRINCIPAL: RESUMEN DE TARIFA + BOTÓN COBRAR / ADELANTAR */}
+                  {/* BARRA DE ACCIÓN PRINCIPAL: RESUMEN DE TARIFA + BOTÓN COBRAR / ADELANTAR / CONVENIO */}
+                  {selectedCustomer.isAgreement ? (
+                    <div className="pt-3 border-t border-[#e2e8f0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <p className="text-[11px] font-bold uppercase text-[#4338ca]">
+                          Control Mensual por Convenio (Sin Factura de Cobro)
+                        </p>
+                        <p className="text-xs text-slate-700">
+                          Registra los meses compensados para rebajar la deuda contra gastos que
+                          tienes con este cliente sin afectar los totales de caja.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setAgreementModalCustomer(selectedCustomer)}
+                        className="px-6 py-2.5 font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap shrink-0 bg-[#4338ca] hover:bg-[#3730a3] text-white border border-[#312e81]"
+                      >
+                        <Handshake className="w-4 h-4" />
+                        <span>Control de Meses por Convenio</span>
+                      </button>
+                    </div>
+                  ) : (
                   <div className="pt-3 border-t border-[#e2e8f0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="space-y-0.5">
                       {isAdvanceMode ? (
@@ -3763,6 +3877,7 @@ export const PagosInternetView: React.FC = () => {
                       </button>
                     )}
                   </div>
+                  )}
                 </div>
 
                 {/* ============================================================
@@ -4719,6 +4834,14 @@ export const PagosInternetView: React.FC = () => {
                               <span>CLIENTE MULTI-CONTRATO ({rep.contractDetails.length})</span>
                             </span>
                           )}
+                          {c.isAgreement && (
+                            <span className="px-2 py-0.5 text-[10px] font-extrabold bg-[#eef2ff] text-[#312e81] border border-[#6366f1] flex items-center gap-1">
+                              <Handshake className="w-3 h-3" />
+                              <span>
+                                CONVENIO · ${(c.agreementMonthlyUSD ?? 20).toFixed(2)}/mes (Sin factura)
+                              </span>
+                            </span>
+                          )}
                         </div>
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-700">
                           {c.phone && (
@@ -4743,24 +4866,37 @@ export const PagosInternetView: React.FC = () => {
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            handleSelectCustomer(c);
-                            setSubTab('pago');
-                          }}
-                          className="tpv-btn-primary px-2.5 py-1 text-[11px] font-bold cursor-pointer"
-                        >
-                          Cobrar Mensualidad
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => enterAdvanceModeForCustomer(c)}
-                          className="px-2.5 py-1 text-[11px] font-bold bg-[#0f766e] text-white border border-[#0d9488] flex items-center gap-1 cursor-pointer"
-                        >
-                          <FastForward className="w-3 h-3" />
-                          <span>Adelantar Meses ($)</span>
-                        </button>
+                        {c.isAgreement ? (
+                          <button
+                            type="button"
+                            onClick={() => setAgreementModalCustomer(c)}
+                            className="px-2.5 py-1 text-[11px] font-bold bg-[#4338ca] hover:bg-[#3730a3] text-white border border-[#312e81] flex items-center gap-1 cursor-pointer"
+                          >
+                            <Handshake className="w-3 h-3" />
+                            <span>Control Convenio</span>
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleSelectCustomer(c);
+                                setSubTab('pago');
+                              }}
+                              className="tpv-btn-primary px-2.5 py-1 text-[11px] font-bold cursor-pointer"
+                            >
+                              Cobrar Mensualidad
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => enterAdvanceModeForCustomer(c)}
+                              className="px-2.5 py-1 text-[11px] font-bold bg-[#0f766e] text-white border border-[#0d9488] flex items-center gap-1 cursor-pointer"
+                            >
+                              <FastForward className="w-3 h-3" />
+                              <span>Adelantar Meses ($)</span>
+                            </button>
+                          </>
+                        )}
                         <button
                           type="button"
                           onClick={() => openEditCustomerModal(c)}
@@ -4819,7 +4955,13 @@ export const PagosInternetView: React.FC = () => {
                                 (p.date || '').slice(0, 16).replace('T', ' '),
                                 p.contractNumber,
                                 p.billingMonth,
-                                p.isAdvancePayment ? 'ADELANTO' : p.status === 'ABONO_CREDITO' ? 'ABONO' : 'MENSUALIDAD',
+                                p.isAgreementOffset
+                                  ? 'CONVENIO (REBAJA)'
+                                  : p.isAdvancePayment
+                                  ? 'ADELANTO'
+                                  : p.status === 'ABONO_CREDITO'
+                                  ? 'ABONO'
+                                  : 'MENSUALIDAD',
                                 p.status,
                                 p.paidUSD.toFixed(2),
                                 p.paidBs.toFixed(2),
@@ -5366,119 +5508,19 @@ export const PagosInternetView: React.FC = () => {
           );
         };
 
-        const totalAllAndLegacy =
-          paymentCategories.all.length + paymentCategories.legacyActiveOnlyCustomers.length;
-
         return (
           <div className="bg-[#ece9d8] border border-[#94a3b8] p-3 space-y-3 text-xs">
-            {/* ENCABEZADO Y ELIMINACIÓN MASIVA POR CATEGORÍA */}
+            {/* ENCABEZADO DE GESTIÓN DE PAGOS */}
             <div className="flex flex-wrap items-start justify-between gap-2.5 border-b border-[#c8c3b4] pb-2.5">
               <div>
                 <h2 className="text-sm font-extrabold text-[#0b3c75] flex items-center gap-1.5">
-                  <Trash2 className="w-4 h-4 text-[#b91c1c]" />
-                  <span>Eliminar Pagos de Internet (Pagados, Adelantados y Pendientes)</span>
+                  <Receipt className="w-4 h-4 text-[#0b3c75]" />
+                  <span>Pagos de Internet (Pagados, Adelantados y Pendientes)</span>
                 </h2>
                 <p className="text-[11px] text-slate-600 mt-0.5">
-                  Elimine pagos individuales, seleccione varios o limpie por categoría. Al eliminar, el estado del cliente se actualiza automáticamente sin borrar su ficha del directorio.
+                  Consulte los pagos registrados por categoría o elimine recibos individuales en caso de error. Al eliminar un pago, el estado del cliente se actualiza automáticamente sin borrar su ficha del directorio.
                 </p>
               </div>
-
-              {(totalAllAndLegacy > 0 || customers.length > 0) && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {paymentCategories.paid.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setBulkDeleteTarget({
-                          title: `Eliminar todos los Pagados (${paymentCategories.paid.length})`,
-                          description:
-                            'Se eliminarán todos los recibos de mensualidades pagadas y se actualizará el estado de esos clientes.',
-                          paymentIds: paymentCategories.paid.map((p) => p.id),
-                          resetLegacyPaidCustomers: true,
-                        })
-                      }
-                      className="tpv-btn-bevel px-2.5 py-1 font-bold text-[#991b1b] flex items-center gap-1 cursor-pointer"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                      <span>Borrar Pagados ({paymentCategories.paid.length})</span>
-                    </button>
-                  )}
-
-                  {paymentCategories.advances.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setBulkDeleteTarget({
-                          title: `Eliminar todos los Adelantados (${paymentCategories.advances.length})`,
-                          description:
-                            'Se eliminarán todos los meses pagados por adelantado en el módulo de Pagos de Internet.',
-                          paymentIds: paymentCategories.advances.map((p) => p.id),
-                        })
-                      }
-                      className="tpv-btn-bevel px-2.5 py-1 font-bold text-[#991b1b] flex items-center gap-1 cursor-pointer"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                      <span>Borrar Adelantados ({paymentCategories.advances.length})</span>
-                    </button>
-                  )}
-
-                  {paymentCategories.pending.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setBulkDeleteTarget({
-                          title: `Eliminar todos los Pendientes / Abonos (${paymentCategories.pending.length})`,
-                          description:
-                            'Se eliminarán todos los abonos y saldos pendientes por cobrar registrados en Pagos de Internet.',
-                          paymentIds: paymentCategories.pending.map((p) => p.id),
-                        })
-                      }
-                      className="tpv-btn-bevel px-2.5 py-1 font-bold text-[#991b1b] flex items-center gap-1 cursor-pointer"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                      <span>Borrar Pendientes ({paymentCategories.pending.length})</span>
-                    </button>
-                  )}
-
-                  {totalAllAndLegacy > 0 && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setBulkDeleteTarget({
-                          title: `Eliminar TODOS los pagos (${paymentCategories.all.length})`,
-                          description:
-                            'Se eliminarán TODOS los clientes pagados, adelantados y pendientes/abonos del módulo de Pagos de Internet y se reiniciará el estado de pago de los clientes afectados.',
-                          paymentIds: paymentCategories.all.map((p) => p.id),
-                          resetLegacyPaidCustomers: true,
-                        })
-                      }
-                      className="px-3 py-1 font-bold bg-[#dc2626] hover:bg-[#b91c1c] text-white border border-[#991b1b] flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Eliminar Todos los Pagos</span>
-                    </button>
-                  )}
-
-                  {customers.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setBulkDeleteTarget({
-                          title: `Vaciar Pagos (${paymentCategories.all.length}) y Clientes de Internet (${customers.length})`,
-                          description:
-                            'Se eliminarán permanentemente de la base de datos TODOS los pagos de internet (pagados, adelantados y pendientes) y TODOS los clientes de internet registrados para empezar desde cero. No afecta inventario, productos ni ventas.',
-                          paymentIds: [],
-                          wipeAllInternetAndCustomers: true,
-                        })
-                      }
-                      className="px-3 py-1 font-bold bg-[#7f1d1d] hover:bg-[#991b1b] text-white border border-[#450a0a] flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Vaciar Pagos y Clientes ({customers.length})</span>
-                    </button>
-                  )}
-                </div>
-              )}
             </div>
 
             {/* PESTAÑAS DE FILTRO: TODOS / PAGADOS / ADELANTADOS / PENDIENTES */}
@@ -5745,6 +5787,10 @@ export const PagosInternetView: React.FC = () => {
             : `Del ${formatDateShortEs(rep.rangeFrom)} al ${formatDateShortEs(rep.rangeTo)}`;
 
         const formatMethodsSummary = (p: InternetPayment): string => {
+          if (p.isAgreementOffset) {
+            const val = Number(p.agreementOffsetUSD ?? p.totalDueUSD ?? 0);
+            return `CONVENIO · Rebaja $${val.toFixed(2)} (Sin factura)`;
+          }
           const sp = p.splitPayment;
           const parts: string[] = [];
           if ((sp?.usdCash || 0) > 0) parts.push(`$ Efec. ${sp.usdCash.toFixed(2)}`);
@@ -6204,10 +6250,23 @@ export const PagosInternetView: React.FC = () => {
                               </div>
                             </td>
                             <td className="p-2 text-[11px] text-slate-700">
-                              {formatMethodsSummary(p)}
+                              {p.isAgreementOffset ? (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-[#eef2ff] text-[#312e81] border border-[#6366f1] font-bold text-[10px]">
+                                  <Handshake className="w-3 h-3" />
+                                  <span>
+                                    CONVENIO (Rebaja ${(p.agreementOffsetUSD ?? p.totalDueUSD).toFixed(2)})
+                                  </span>
+                                </span>
+                              ) : (
+                                formatMethodsSummary(p)
+                              )}
                             </td>
                             <td className="p-2 text-right font-mono tabular-nums font-bold text-[#15803d] whitespace-nowrap">
-                              ${(p.paidUSD || 0).toFixed(2)}
+                              {p.isAgreementOffset ? (
+                                <span className="text-[#4338ca]">$0.00 (Canje)</span>
+                              ) : (
+                                `$${(p.paidUSD || 0).toFixed(2)}`
+                              )}
                             </td>
                             <td className="p-2 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
                               Bs. {(p.paidBs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -6789,20 +6848,42 @@ export const PagosInternetView: React.FC = () => {
                         <div className="text-[11px] text-slate-600">{p.planName}</div>
                       </td>
                       <td className="py-2 px-3 text-[11px] font-mono space-x-2">
-                        {p.splitPayment.usdCash > 0 && <span>$Efec: ${p.splitPayment.usdCash.toFixed(2)}</span>}
-                        {p.splitPayment.usdZelle > 0 && <span>Zelle: ${p.splitPayment.usdZelle.toFixed(2)}</span>}
-                        {p.splitPayment.usdUsdt > 0 && <span>USDT: ${p.splitPayment.usdUsdt.toFixed(2)}</span>}
-                        {p.splitPayment.bsCash > 0 && <span>BsEfec: {p.splitPayment.bsCash.toFixed(2)}</span>}
-                        {p.splitPayment.bsTransfer > 0 && <span>Transf: {p.splitPayment.bsTransfer.toFixed(2)}</span>}
-                        {p.splitPayment.bsPos > 0 && <span>POS: {p.splitPayment.bsPos.toFixed(2)}</span>}
+                        {p.isAgreementOffset ? (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-[#eef2ff] text-[#312e81] border border-[#6366f1] font-sans font-bold text-[10px]">
+                            <Handshake className="w-3 h-3" />
+                            <span>
+                              CONVENIO · Rebaja ${(p.agreementOffsetUSD ?? p.totalDueUSD).toFixed(2)} (Sin factura)
+                            </span>
+                          </span>
+                        ) : (
+                          <>
+                            {p.splitPayment.usdCash > 0 && <span>$Efec: ${p.splitPayment.usdCash.toFixed(2)}</span>}
+                            {p.splitPayment.usdZelle > 0 && <span>Zelle: ${p.splitPayment.usdZelle.toFixed(2)}</span>}
+                            {p.splitPayment.usdUsdt > 0 && <span>USDT: ${p.splitPayment.usdUsdt.toFixed(2)}</span>}
+                            {p.splitPayment.bsCash > 0 && <span>BsEfec: {p.splitPayment.bsCash.toFixed(2)}</span>}
+                            {p.splitPayment.bsTransfer > 0 && <span>Transf: {p.splitPayment.bsTransfer.toFixed(2)}</span>}
+                            {p.splitPayment.bsPos > 0 && <span>POS: {p.splitPayment.bsPos.toFixed(2)}</span>}
+                          </>
+                        )}
                       </td>
                       <td className="py-2 px-3 text-right font-mono">
-                        <div className="font-bold text-[#15803d]">
-                          Bs. {p.paidBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                        </div>
-                        <div className="text-[10px] text-slate-500">
-                          Ref. ${p.paidUSD.toFixed(2)} USD
-                        </div>
+                        {p.isAgreementOffset ? (
+                          <>
+                            <div className="font-bold text-[#4338ca]">
+                              Rebaja ${(p.agreementOffsetUSD ?? p.totalDueUSD).toFixed(2)}
+                            </div>
+                            <div className="text-[10px] text-slate-500">Caja: Bs. 0,00</div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="font-bold text-[#15803d]">
+                              Bs. {p.paidBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </div>
+                            <div className="text-[10px] text-slate-500">
+                              Ref. ${p.paidUSD.toFixed(2)} USD
+                            </div>
+                          </>
+                        )}
                       </td>
                       <td className="py-2 px-3 text-center whitespace-nowrap">
                         <div className="inline-flex gap-1">
@@ -7409,6 +7490,66 @@ export const PagosInternetView: React.FC = () => {
                 </div>
               </div>
 
+              {/* CLIENTE POR CONVENIO / CANJE */}
+              <div
+                className={`p-2.5 border ${
+                  qrIsAgreement
+                    ? 'bg-[#eef2ff] border-[#4338ca]'
+                    : 'bg-[#f8fafc] border-[#cbd5e1]'
+                }`}
+              >
+                <label className="flex items-start gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={qrIsAgreement}
+                    onChange={(e) => setQrIsAgreement(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 accent-[#4338ca] cursor-pointer"
+                  />
+                  <div>
+                    <div className="font-bold text-[#312e81] flex items-center gap-1.5">
+                      <Handshake className="w-3.5 h-3.5 text-[#4338ca]" />
+                      <span>
+                        Cliente por Convenio / Canje (Sin factura de cobro — Rebaja contra gastos)
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 mt-0.5">
+                      Lleva el control de los meses para rebajar la deuda contra gastos sin emitir
+                      factura de cobro.
+                    </p>
+                  </div>
+                </label>
+                {qrIsAgreement && (
+                  <div className="mt-2 pt-2 border-t border-[#c7d2fe] grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div>
+                      <label className="block text-[10px] font-bold text-[#312e81] mb-0.5">
+                        Valor Mensual ($ USD)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={qrAgreementMonthlyUSD}
+                        onChange={(e) => setQrAgreementMonthlyUSD(e.target.value)}
+                        className="w-full bg-white border border-[#6366f1] px-2 py-1 text-xs font-mono font-bold text-[#312e81]"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[10px] font-bold text-[#312e81] mb-0.5">
+                        Concepto / Detalle del Convenio
+                      </label>
+                      <input
+                        type="text"
+                        value={qrAgreementNotes}
+                        onChange={(e) => setQrAgreementNotes(e.target.value)}
+                        placeholder="Ej. Alquiler de torre, mantenimiento, suministros..."
+                        maxLength={300}
+                        className="w-full bg-white border border-[#6366f1] px-2 py-1 text-xs text-slate-900"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <div className="flex justify-end gap-2 pt-2 border-t border-[#c8c3b4]">
                 <button
                   type="button"
@@ -7575,6 +7716,66 @@ export const PagosInternetView: React.FC = () => {
                     />
                   </div>
                 </div>
+              </div>
+
+              {/* CLIENTE POR CONVENIO / CANJE */}
+              <div
+                className={`p-2.5 border ${
+                  editIsAgreement
+                    ? 'bg-[#eef2ff] border-[#4338ca]'
+                    : 'bg-[#f8fafc] border-[#cbd5e1]'
+                }`}
+              >
+                <label className="flex items-start gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={editIsAgreement}
+                    onChange={(e) => setEditIsAgreement(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 accent-[#4338ca] cursor-pointer"
+                  />
+                  <div>
+                    <div className="font-bold text-[#312e81] flex items-center gap-1.5">
+                      <Handshake className="w-3.5 h-3.5 text-[#4338ca]" />
+                      <span>
+                        Cliente por Convenio / Canje (Sin factura de cobro — Rebaja contra gastos)
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 mt-0.5">
+                      Controla mensualmente los meses compensados contra gastos sin emitir factura
+                      de cobro.
+                    </p>
+                  </div>
+                </label>
+                {editIsAgreement && (
+                  <div className="mt-2 pt-2 border-t border-[#c7d2fe] grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div>
+                      <label className="block text-[10px] font-bold text-[#312e81] mb-0.5">
+                        Valor Mensual ($ USD)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={editAgreementMonthlyUSD}
+                        onChange={(e) => setEditAgreementMonthlyUSD(e.target.value)}
+                        className="w-full bg-white border border-[#6366f1] px-2 py-1 text-xs font-mono font-bold text-[#312e81]"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[10px] font-bold text-[#312e81] mb-0.5">
+                        Concepto / Detalle del Convenio
+                      </label>
+                      <input
+                        type="text"
+                        value={editAgreementNotes}
+                        onChange={(e) => setEditAgreementNotes(e.target.value)}
+                        placeholder="Ej. Alquiler de torre, mantenimiento, suministros..."
+                        maxLength={300}
+                        className="w-full bg-white border border-[#6366f1] px-2 py-1 text-xs text-slate-900"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* CONTRATOS DEL CLIENTE (EDITABLES) */}
@@ -8170,18 +8371,14 @@ export const PagosInternetView: React.FC = () => {
         }}
       />
 
-      {/* MODAL DOBLE CONFIRMACIÓN: ELIMINACIÓN MÚLTIPLE / POR CATEGORÍA */}
+      {/* MODAL DOBLE CONFIRMACIÓN: ELIMINACIÓN DE SELECCIONADOS */}
       <ConfirmDeleteModal
         isOpen={Boolean(bulkDeleteTarget)}
         title={bulkDeleteTarget?.title || 'Eliminar Registros'}
-        warningTitle={bulkDeleteTarget?.title || 'Eliminación Múltiple'}
+        warningTitle={bulkDeleteTarget?.title || 'Eliminación de Registros'}
         description={bulkDeleteTarget?.description || ''}
-        secondWarningQuestion={
-          bulkDeleteTarget?.wipeAllInternetAndCustomers
-            ? '¿Está seguro de eliminar TODOS los pagos y clientes de internet?'
-            : `¿Está seguro de confirmar: ${bulkDeleteTarget?.title || 'esta eliminación'}?`
-        }
-        finalConfirmLabel="Sí, Estoy Seguro — Eliminar Todo"
+        secondWarningQuestion={`¿Está seguro de confirmar: ${bulkDeleteTarget?.title || 'esta eliminación'}?`}
+        finalConfirmLabel="Sí, Estoy Seguro — Eliminar"
         isLoading={isDeletingPayments}
         onCancel={() => setBulkDeleteTarget(null)}
         onConfirm={async () => {
@@ -8190,36 +8387,22 @@ export const PagosInternetView: React.FC = () => {
           setFeedbackError(null);
           try {
             const target = bulkDeleteTarget;
-            if (target.wipeAllInternetAndCustomers) {
-              const res = await clearAllInternetPaymentsAndCustomers();
+            const res = await deleteInternetPaymentsBatch(target.paymentIds, {
+              resetLegacyPaidCustomers: target.resetLegacyPaidCustomers,
+              customerIdsToReset: target.customerIdsToReset,
+            });
+            if (settlingCredit && target.paymentIds.includes(settlingCredit.id)) {
               setSettlingCredit(null);
-              setSelectedCustomerId('');
-              setSelectedContractNumber('');
-              setInspectedCustomerId('');
-              setBlockedActiveNotice(null);
-              setSelectedPaymentIds([]);
-              setBulkDeleteTarget(null);
-              setFeedbackSuccess(
-                `Limpieza completada: se eliminaron ${res.deletedPayments} pago(s) de internet y ${res.deletedCustomers} cliente(s). Ya puede empezar a cargar datos nuevos desde cero.`
-              );
-            } else {
-              const res = await deleteInternetPaymentsBatch(target.paymentIds, {
-                resetLegacyPaidCustomers: target.resetLegacyPaidCustomers,
-                customerIdsToReset: target.customerIdsToReset,
-              });
-              if (settlingCredit && target.paymentIds.includes(settlingCredit.id)) {
-                setSettlingCredit(null);
-              }
-              setSelectedPaymentIds((prev) =>
-                prev.filter((id) => !target.paymentIds.includes(id))
-              );
-              setBulkDeleteTarget(null);
-              setFeedbackSuccess(
-                res.deletedCount > 0
-                  ? `Se eliminaron ${res.deletedCount} registro(s) de pago y se actualizó el estado de ${res.updatedCustomersCount} cliente(s).`
-                  : `Se reinició el estado de pago de ${res.updatedCustomersCount} cliente(s).`
-              );
             }
+            setSelectedPaymentIds((prev) =>
+              prev.filter((id) => !target.paymentIds.includes(id))
+            );
+            setBulkDeleteTarget(null);
+            setFeedbackSuccess(
+              res.deletedCount > 0
+                ? `Se eliminaron ${res.deletedCount} registro(s) de pago y se actualizó el estado de ${res.updatedCustomersCount} cliente(s).`
+                : `Se reinició el estado de pago de ${res.updatedCustomersCount} cliente(s).`
+            );
           } catch (err: any) {
             setFeedbackError(
               `Error al eliminar los registros: ${err?.message || String(err)}`
@@ -8228,6 +8411,12 @@ export const PagosInternetView: React.FC = () => {
             setIsDeletingPayments(false);
           }
         }}
+      />
+
+      {/* MODAL CONTROL DE MESES POR CONVENIO / CANJE */}
+      <AgreementControlModal
+        customer={agreementModalCustomer}
+        onClose={() => setAgreementModalCustomer(null)}
       />
     </div>
   );

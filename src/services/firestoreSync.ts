@@ -1487,5 +1487,129 @@ export async function ensureClearInternetPaymentsAndCustomersOnce(): Promise<{
   }
 }
 
+const CLEAN_PENDING_CUSTOMERS_DOC_ID = 'clean_pending_customers_20261203_v1';
+let cleanPendingCustomersInFlight: Promise<{
+  cleaned: boolean;
+  deletedCustomers: number;
+  deletedCustomerIds: string[];
+}> | null = null;
+
+/**
+ * Limpieza única en Firestore de todos los clientes pendientes (sin pagos ni movimientos)
+ * conservando intactos todos los clientes pagados, adelantados, por convenio o con ventas/órdenes.
+ */
+export async function ensureDeletePendingCustomersOnce(): Promise<{
+  cleaned: boolean;
+  deletedCustomers: number;
+  deletedCustomerIds: string[];
+}> {
+  if (cleanPendingCustomersInFlight) {
+    return cleanPendingCustomersInFlight;
+  }
+
+  cleanPendingCustomersInFlight = (async () => {
+    try {
+      const markerRef = doc(db, 'systemMeta', CLEAN_PENDING_CUSTOMERS_DOC_ID);
+      const markerSnap = await getDocFromServer(markerRef);
+      if (markerSnap.exists()) {
+        return { cleaned: false, deletedCustomers: 0, deletedCustomerIds: [] };
+      }
+
+      const [customersSnap, paymentsSnap, salesSnap, ordersSnap, warrantiesSnap] =
+        await Promise.all([
+          getDocs(collection(db, 'customers')),
+          getDocs(collection(db, 'internetPayments')),
+          getDocs(collection(db, 'sales')),
+          getDocs(collection(db, 'installationOrders')),
+          getDocs(collection(db, 'warrantyReturns')),
+        ]);
+
+      const normDoc = (v: unknown): string =>
+        typeof v === 'string' ? v.trim().toUpperCase() : '';
+
+      const protectedCustomerIds = new Set<string>();
+      const protectedDocs = new Set<string>();
+
+      paymentsSnap.forEach((d) => {
+        const data = d.data() as Record<string, unknown>;
+        if (typeof data.customerId === 'string' && data.customerId.trim()) {
+          protectedCustomerIds.add(data.customerId.trim());
+        }
+        const docKey = normDoc(data.customerIdDoc);
+        if (docKey) protectedDocs.add(docKey);
+      });
+
+      const registerCustomerInfoDocs = (snap: typeof salesSnap) => {
+        snap.forEach((d) => {
+          const data = d.data() as Record<string, unknown>;
+          const custObj = data.customer as Record<string, unknown> | undefined;
+          const docKey = normDoc(custObj?.idDoc);
+          if (docKey) protectedDocs.add(docKey);
+        });
+      };
+
+      registerCustomerInfoDocs(salesSnap);
+      registerCustomerInfoDocs(ordersSnap);
+      registerCustomerInfoDocs(warrantiesSnap);
+
+      const now = new Date();
+      const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+
+      const docsToDelete: Array<{ id: string; ref: ReturnType<typeof doc> }> = [];
+      customersSnap.forEach((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const cid = d.id;
+        const cDoc = normDoc(data.idDoc);
+        const lastPaidMonth = typeof data.lastPaidMonth === 'string' ? data.lastPaidMonth : '';
+        const isAgreement = Boolean(data.isAgreement);
+
+        const isProtected =
+          protectedCustomerIds.has(cid) ||
+          (cDoc !== '' && protectedDocs.has(cDoc)) ||
+          (lastPaidMonth !== '' && lastPaidMonth >= currentMonth) ||
+          isAgreement;
+
+        if (!isProtected) {
+          docsToDelete.push({ id: cid, ref: d.ref });
+        }
+      });
+
+      const CHUNK = 400;
+      for (let i = 0; i < docsToDelete.length; i += CHUNK) {
+        const batch = writeBatch(db);
+        const slice = docsToDelete.slice(i, i + CHUNK);
+        for (const item of slice) {
+          batch.delete(item.ref);
+        }
+        await batch.commit();
+      }
+
+      await setDoc(markerRef, {
+        cleanStartVersion: CLEAN_PENDING_CUSTOMERS_DOC_ID,
+        wipedAt: new Date().toISOString(),
+      });
+
+      return {
+        cleaned: true,
+        deletedCustomers: docsToDelete.length,
+        deletedCustomerIds: docsToDelete.map((x) => x.id),
+      };
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.DELETE,
+        `systemMeta/${CLEAN_PENDING_CUSTOMERS_DOC_ID}`
+      );
+      return { cleaned: false, deletedCustomers: 0, deletedCustomerIds: [] };
+    }
+  })();
+
+  try {
+    return await cleanPendingCustomersInFlight;
+  } finally {
+    cleanPendingCustomersInFlight = null;
+  }
+}
+
 
 

@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Edit3,
   FileText,
+  Handshake,
   Mail,
   MapPin,
   Network,
@@ -21,6 +22,7 @@ import {
   useInventory,
 } from '../context/InventoryContext';
 import { CustomerContract, CustomerRecord } from '../types/inventory';
+import { AgreementControlModal } from './AgreementControlModal';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 
 interface ContractFormItem {
@@ -84,6 +86,7 @@ const getCustomerContractsList = (cust: CustomerRecord): CustomerContract[] => {
 export const ClientesView: React.FC = () => {
   const {
     customers,
+    internetPayments,
     saveCustomer,
     getCustomerMovementsSummary,
     deleteCustomer,
@@ -139,6 +142,15 @@ export const ClientesView: React.FC = () => {
   const [cutoffDayInput, setCutoffDayInput] = useState<string>('10');
   const [internetPlanIdInput, setInternetPlanIdInput] = useState<string>(defaultPlan.id);
 
+  // Cliente por Convenio / Canje (Sin factura de cobro — Rebaja contra gastos)
+  const [isAgreementInput, setIsAgreementInput] = useState<boolean>(false);
+  const [agreementMonthlyUSDInput, setAgreementMonthlyUSDInput] = useState<string>('20.00');
+  const [agreementNotesInput, setAgreementNotesInput] = useState<string>('');
+
+  // Directory filter & Convenio control modal
+  const [filterMode, setFilterMode] = useState<'all' | 'agreement'>('all');
+  const [agreementModalCustomer, setAgreementModalCustomer] = useState<CustomerRecord | null>(null);
+
   // Contract #1 (Primary)
   const [primaryContract, setPrimaryContract] = useState<ContractFormItem>(() =>
     createEmptyContract(1)
@@ -173,6 +185,9 @@ export const ClientesView: React.FC = () => {
     setRegistrationDateInput(todayStr);
     setCutoffDayInput('10');
     setInternetPlanIdInput(defaultPlan.id);
+    setIsAgreementInput(false);
+    setAgreementMonthlyUSDInput('20.00');
+    setAgreementNotesInput('');
     setPrimaryContract(createEmptyContract(1));
     setHasMoreContracts(false);
     setExtraContracts([]);
@@ -203,6 +218,11 @@ export const ClientesView: React.FC = () => {
     );
     setCutoffDayInput(String(cust.cutoffDay || 10));
     setInternetPlanIdInput(cust.internetPlanId || defaultPlan.id);
+    setIsAgreementInput(Boolean(cust.isAgreement));
+    setAgreementMonthlyUSDInput(
+      cust.agreementMonthlyUSD !== undefined ? String(cust.agreementMonthlyUSD) : '20.00'
+    );
+    setAgreementNotesInput(cust.agreementNotes || '');
 
     const existingList = getCustomerContractsList(cust);
     setNewContractDraft(createEmptyContract(existingList.length + 1, ''));
@@ -226,6 +246,11 @@ export const ClientesView: React.FC = () => {
     setRegistrationDateInput(cust.registrationDate || (cust.createdAt ? cust.createdAt.slice(0, 10) : todayStr));
     setCutoffDayInput(String(cust.cutoffDay || 10));
     setInternetPlanIdInput(cust.internetPlanId || defaultPlan.id);
+    setIsAgreementInput(Boolean(cust.isAgreement));
+    setAgreementMonthlyUSDInput(
+      cust.agreementMonthlyUSD !== undefined ? String(cust.agreementMonthlyUSD) : '20.00'
+    );
+    setAgreementNotesInput(cust.agreementNotes || '');
 
     const savedContracts = cust.contracts && cust.contracts.length > 0 ? cust.contracts : [];
     const firstContract: ContractFormItem =
@@ -384,6 +409,17 @@ export const ClientesView: React.FC = () => {
             cutoffDate: computeDefaultCutoffDate(finalRegDate, cutoffNum),
             internetPlanId: chosenPlan.id,
             internetPlanName: chosenPlan.name,
+            isAgreement: isAgreementInput,
+            ...(isAgreementInput
+              ? {
+                  agreementMonthlyUSD: Math.max(
+                    0,
+                    Math.round((parseFloat(agreementMonthlyUSDInput.replace(',', '.')) || 0) * 100) /
+                      100
+                  ),
+                  agreementNotes: agreementNotesInput.trim().slice(0, 300),
+                }
+              : {}),
             internetServiceStatus: evaluateCustomerServiceStatus({
               ...addingContractForCustomer,
               registrationDate: finalRegDate,
@@ -485,6 +521,17 @@ export const ClientesView: React.FC = () => {
           cutoffDate: computeDefaultCutoffDate(finalRegDate, cutoffNum),
           internetPlanId: chosenPlan.id,
           internetPlanName: chosenPlan.name,
+          isAgreement: isAgreementInput,
+          ...(isAgreementInput
+            ? {
+                agreementMonthlyUSD: Math.max(
+                  0,
+                  Math.round((parseFloat(agreementMonthlyUSDInput.replace(',', '.')) || 0) * 100) /
+                    100
+                ),
+                agreementNotes: agreementNotesInput.trim().slice(0, 300),
+              }
+            : {}),
           internetServiceStatus: existingCustomer
             ? evaluateCustomerServiceStatus({
                 ...existingCustomer,
@@ -544,14 +591,40 @@ export const ClientesView: React.FC = () => {
     }
   };
 
+  const agreementCount = useMemo(
+    () => customers.filter((c) => Boolean(c.isAgreement)).length,
+    [customers]
+  );
+
+  const agreementStatsByCustomer = useMemo(() => {
+    const map = new Map<string, { count: number; totalUSD: number; lastMonth: string }>();
+    for (const p of internetPayments) {
+      if (!p.isAgreementOffset) continue;
+      const keys = [p.customerId, (p.customerIdDoc || '').trim().toUpperCase()].filter(Boolean);
+      const valUSD = Number(p.agreementOffsetUSD ?? p.totalDueUSD ?? 0);
+      for (const k of keys) {
+        const prev = map.get(k) || { count: 0, totalUSD: 0, lastMonth: '' };
+        prev.count += 1;
+        prev.totalUSD = Math.round((prev.totalUSD + valUSD) * 100) / 100;
+        if (p.billingMonth && (!prev.lastMonth || p.billingMonth > prev.lastMonth)) {
+          prev.lastMonth = p.billingMonth;
+        }
+        map.set(k, prev);
+      }
+    }
+    return map;
+  }, [internetPayments]);
+
   const filteredCustomers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const sorted = [...customers].sort((a, b) =>
       (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || '')
     );
-    if (!q) return sorted;
+    const byMode =
+      filterMode === 'agreement' ? sorted.filter((c) => Boolean(c.isAgreement)) : sorted;
+    if (!q) return byMode;
 
-    return sorted.filter((c) => {
+    return byMode.filter((c) => {
       const contractsText = getCustomerContractsList(c)
         .map((ct) => `${ct.contractNumber} ${ct.ip} ${ct.mac} ${ct.address}`)
         .join(' ')
@@ -563,10 +636,11 @@ export const ClientesView: React.FC = () => {
         (c.phone || '').toLowerCase().includes(q) ||
         (c.email || '').toLowerCase().includes(q) ||
         (c.address || '').toLowerCase().includes(q) ||
+        (c.agreementNotes || '').toLowerCase().includes(q) ||
         contractsText.includes(q)
       );
     });
-  }, [customers, searchQuery]);
+  }, [customers, searchQuery, filterMode]);
 
   return (
     <div className="space-y-3 font-sans text-slate-900">
@@ -933,6 +1007,69 @@ export const ClientesView: React.FC = () => {
                   </span>
                 </div>
               </div>
+            </div>
+
+            {/* CONVENIO / CANJE SIN FACTURA DE COBRO */}
+            <div
+              className={`mt-2.5 p-2.5 border transition-colors ${
+                isAgreementInput
+                  ? 'bg-[#eef2ff] border-[#4338ca]'
+                  : 'bg-[#f8fafc] border-[#cbd5e1]'
+              }`}
+            >
+              <label className="flex items-start gap-2 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={isAgreementInput}
+                  onChange={(e) => setIsAgreementInput(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 accent-[#4338ca] cursor-pointer"
+                />
+                <div className="text-xs">
+                  <div className="font-bold text-[#312e81] flex items-center gap-1.5">
+                    <Handshake className="w-3.5 h-3.5 text-[#4338ca]" />
+                    <span>
+                      Cliente por Convenio / Canje (Sin factura de cobro — Rebaja contra gastos)
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 mt-0.5">
+                    Activa esta opción para clientes a los que no se les genera factura de cobro,
+                    pero necesitas llevar el control mensual de la deuda para rebajarla contra
+                    gastos que tienes con ellos.
+                  </p>
+                </div>
+              </label>
+
+              {isAgreementInput && (
+                <div className="mt-2.5 pt-2.5 border-t border-[#c7d2fe] grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#312e81] mb-0.5">
+                      Valor Mensual del Convenio ($ USD)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={agreementMonthlyUSDInput}
+                      onChange={(e) => setAgreementMonthlyUSDInput(e.target.value)}
+                      placeholder="20.00"
+                      className="w-full bg-white border border-[#6366f1] px-2.5 py-1 text-xs font-mono font-bold text-[#312e81]"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-bold text-[#312e81] mb-0.5">
+                      Concepto / Detalle del Convenio (Gasto a rebajar)
+                    </label>
+                    <input
+                      type="text"
+                      value={agreementNotesInput}
+                      onChange={(e) => setAgreementNotesInput(e.target.value)}
+                      placeholder="Ej. Alquiler de torre / espacio en techo, mantenimiento eléctrico, suministros..."
+                      maxLength={300}
+                      className="w-full bg-white border border-[#6366f1] px-2.5 py-1 text-xs text-slate-900"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
@@ -1348,12 +1485,39 @@ export const ClientesView: React.FC = () => {
 
       {/* 3. TABLA DE CLIENTES REGISTRADOS */}
       <div className="bg-white border border-[#94a3b8] overflow-hidden">
-        <div className="bg-[#f1f0ea] px-3 py-2 border-b border-[#cbd5e1] flex items-center justify-between">
-          <span className="text-xs font-bold text-[#0b3c75] uppercase">
-            Clientes Registrados ({filteredCustomers.length})
-          </span>
+        <div className="bg-[#f1f0ea] px-3 py-2 border-b border-[#cbd5e1] flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-bold text-[#0b3c75] uppercase">
+              Clientes Registrados ({filteredCustomers.length})
+            </span>
+            <div className="inline-flex border border-[#94a3b8] bg-white text-[11px]">
+              <button
+                type="button"
+                onClick={() => setFilterMode('all')}
+                className={`px-2.5 py-0.5 font-bold cursor-pointer ${
+                  filterMode === 'all'
+                    ? 'bg-[#0b3c75] text-white'
+                    : 'bg-[#f8fafc] text-slate-700 hover:bg-white'
+                }`}
+              >
+                Todos ({customers.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilterMode('agreement')}
+                className={`px-2.5 py-0.5 font-bold border-l border-[#94a3b8] flex items-center gap-1 cursor-pointer ${
+                  filterMode === 'agreement'
+                    ? 'bg-[#4338ca] text-white'
+                    : 'bg-[#eef2ff] text-[#312e81] hover:bg-white'
+                }`}
+              >
+                <Handshake className="w-3 h-3" />
+                <span>Por Convenio ({agreementCount})</span>
+              </button>
+            </div>
+          </div>
           <span className="text-[11px] text-slate-600">
-            Haz clic en Modificar para editar cualquier dato o contrato, o Eliminar para borrar el registro.
+            Usa &quot;Control Meses&quot; en clientes por convenio para registrar rebajas contra gastos sin generar factura.
           </span>
         </div>
 
@@ -1411,12 +1575,45 @@ export const ClientesView: React.FC = () => {
                               </span>
                             );
                           })()}
+                          {cust.isAgreement && (
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 bg-[#eef2ff] text-[#312e81] border border-[#6366f1] font-bold">
+                              <Handshake className="w-2.5 h-2.5" />
+                              CONVENIO · ${(cust.agreementMonthlyUSD ?? 20).toFixed(2)}/mes
+                            </span>
+                          )}
                         </div>
                         <div className="text-[10px] text-slate-600 mt-0.5 font-mono">
                           Plan: {cust.internetPlanName || defaultPlan.name} · Inscr:{' '}
                           {cust.registrationDate || cust.createdAt.slice(0, 10)} · Corte: Día{' '}
                           {cust.cutoffDay || 10}
                         </div>
+                        {cust.isAgreement && (() => {
+                          const agStats =
+                            agreementStatsByCustomer.get(cust.id) ||
+                            agreementStatsByCustomer.get((cust.idDoc || '').trim().toUpperCase());
+                          return (
+                            <div className="mt-1 p-1.5 bg-[#eef2ff] border border-[#c7d2fe] text-[10px] text-[#312e81] space-y-0.5">
+                              <div className="font-semibold">
+                                Sin factura de cobro · Rebajados:{' '}
+                                <strong>{agStats?.count ?? 0} mes(es)</strong> (
+                                <strong className="font-mono">
+                                  ${(agStats?.totalUSD ?? 0).toFixed(2)} USD
+                                </strong>
+                                )
+                                {agStats?.lastMonth ? (
+                                  <span className="ml-1 font-mono text-[#4338ca]">
+                                    · Últ: {agStats.lastMonth}
+                                  </span>
+                                ) : null}
+                              </div>
+                              {cust.agreementNotes && (
+                                <div className="text-slate-700 truncate max-w-xs" title={cust.agreementNotes}>
+                                  Convenio: {cust.agreementNotes}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="py-2 px-3 border-r border-[#e5e7eb] space-y-0.5 text-[11px]">
                         {cust.phone && (
@@ -1474,7 +1671,18 @@ export const ClientesView: React.FC = () => {
                         )}
                       </td>
                       <td className="py-2 px-3 text-center whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5">
+                        <div className="inline-flex flex-wrap items-center justify-center gap-1.5">
+                          {cust.isAgreement && (
+                            <button
+                              type="button"
+                              onClick={() => setAgreementModalCustomer(cust)}
+                              className="flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold bg-[#4338ca] text-white border border-[#312e81] hover:bg-[#3730a3] cursor-pointer"
+                              title="Llevar control de meses rebajados contra gastos (sin factura)"
+                            >
+                              <Handshake className="w-3 h-3" />
+                              <span>Control Meses</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => handleOpenEditForm(cust)}
@@ -1575,6 +1783,12 @@ export const ClientesView: React.FC = () => {
           />
         );
       })()}
+
+      {/* 5. MODAL DE CONTROL DE MESES POR CONVENIO / CANJE */}
+      <AgreementControlModal
+        customer={agreementModalCustomer}
+        onClose={() => setAgreementModalCustomer(null)}
+      />
     </div>
   );
 };

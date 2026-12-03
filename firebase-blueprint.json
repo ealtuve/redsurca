@@ -388,6 +388,19 @@
           "type": "string",
           "description": "Último mes pagado en formato YYYY-MM"
         },
+        "isAgreement": {
+          "type": "boolean",
+          "description": "Indica si es cliente por convenio (sin factura de cobro; se rebaja contra gastos)"
+        },
+        "agreementMonthlyUSD": {
+          "type": "number",
+          "description": "Valor mensual acordado del convenio en USD para rebajar contra gastos"
+        },
+        "agreementNotes": {
+          "type": "string",
+          "description": "Concepto o detalle del convenio con el cliente",
+          "maxLength": 300
+        },
         "createdAt": {
           "type": "string",
           "description": "Fecha ISO de registro del cliente"
@@ -442,6 +455,9 @@
         "status": { "type": "string", "enum": ["PAGADO", "ABONO_CREDITO"] },
         "isCredit": { "type": "boolean" },
         "creditDueDate": { "type": "string", "maxLength": 20 },
+        "isAgreementOffset": { "type": "boolean" },
+        "agreementOffsetUSD": { "type": "number" },
+        "agreementExpenseConcept": { "type": "string", "maxLength": 300 },
         "notes": { "type": "string", "maxLength": 500 },
         "operatorName": { "type": "string" },
         "createdAt": { "type": "string" }
